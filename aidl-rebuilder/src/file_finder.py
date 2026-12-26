@@ -99,21 +99,6 @@ def file_finder_proxies(
     )
 
 
-def file_finder_stubs(
-    vendor_app_smali_dir: str,
-    vendor_framework_smali_dir: str,
-    system_framework_smali_dir: str,
-) -> FileFinder:
-    """Builds a finder for $Stub.smali files in Honda or Mitsubishi Electric packages."""
-    return FileFinder(
-        vendor_app_smali_dir,
-        vendor_framework_smali_dir,
-        system_framework_smali_dir,
-        match_filename=lambda name: name.endswith("$Stub.smali"),
-        extract_descriptor=_extract_vendor_class_descriptor,
-    )
-
-
 def file_finder_parcelables(
     vendor_app_smali_dir: str,
     vendor_framework_smali_dir: str,
