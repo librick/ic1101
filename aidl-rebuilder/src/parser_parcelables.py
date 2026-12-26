@@ -15,6 +15,7 @@ from models_parcelable import Parcelable, ParcelableEntry
 from parser_jvm_types import parse_jvm_type_erased, parse_jvm_type_generic
 from utils import find_line
 from parser_smali import (
+    SmaliConstInstruction,
     match_array_length,
     match_const,
     match_iget,
@@ -67,6 +68,13 @@ _PARCEL_WRITE_RE = re.compile(
     r"\("
 )
 
+
+# Matches a conditional branch that tests one register against zero.
+# Captures:
+#   (1) the tested register.
+# Example: `if-eqz v0, :cond_17`
+# Example: `if-nez v2, :cond_3`
+_IF_ZERO_TEST_RE = re.compile(r"^if-(?:eqz|nez)\s+(\w+),")
 
 # Matchers whose dest_reg should invalidate pending register tracking.
 _CLOBBER_MATCHERS = [match_array_length, match_const]
@@ -156,6 +164,16 @@ def _parse_write_to_parcel(
         # p1.writeLong(v0)
         invoke-virtual {p1, v0, v1}, Landroid/os/Parcel;->writeLong(J)V
 
+    4. boolean written as a 0/1 constant (the field is only tested):
+        # v1 = 1
+        const/4 v1, 0x1
+        # v0 = this.mEnabled
+        iget-boolean v0, p0, Lcom/example/MyClass;->mEnabled:Z
+        # the branch target sets v1 = 0
+        if-eqz v0, :cond_19
+        # p1.writeInt(v1)
+        invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V
+
     Register tracking rejects false matches from intermediate transformations
     like getDate().getTime() -> writeLong (the move-result from getTime()
     overwrites the pending register, invalidating the getter's field info)
@@ -180,7 +198,11 @@ def _parse_write_to_parcel(
     pending: tuple[str, str, str] | None = None  # (name, resolved_type, name_source)
     pending_reg: str | None = None
     pending_is_boolean: bool = False
+    # True once a conditional branch has tested the pending boolean's register.
+    pending_is_tested: bool = False
     awaiting_move_result: tuple[str, str, str] | None = None  # from getter or chained call
+    # Registers currently holding the int constant 0 or 1.
+    zero_one_regs: set[str] = set()
 
     while i < len(lines):
         stripped = lines[i].strip()
@@ -205,7 +227,9 @@ def _parse_write_to_parcel(
             pending = (iget.field_name, resolved_type, "field")
             pending_reg = iget.dest_reg
             pending_is_boolean = iget.variant == "boolean"
+            pending_is_tested = False
             awaiting_move_result = None
+            zero_one_regs.discard(iget.dest_reg)
             i += 1
             continue
 
@@ -224,10 +248,20 @@ def _parse_write_to_parcel(
             pending = None
             pending_reg = None
             pending_is_boolean = False
+            pending_is_tested = False
             i += 1
             continue
 
-        # Parcel.writeXxx - consumes the pending entry if registers match.
+        # Conditional branch on the pending boolean: the field is being
+        # converted to 0/1, so the write may use a constant's register.
+        zero_test = _IF_ZERO_TEST_RE.match(stripped)
+        if zero_test and pending_is_boolean and zero_test.group(1) == pending_reg:
+            pending_is_tested = True
+            i += 1
+            continue
+
+        # Parcel.writeXxx - consumes the pending entry if the written register
+        # is the pending one, or holds 0/1 after the pending boolean was tested.
         # Checked before move-result and chained calls so that a direct
         # iget -> writeXxx pair is consumed immediately.
         write_match = _PARCEL_WRITE_RE.match(stripped)
@@ -236,7 +270,9 @@ def _parse_write_to_parcel(
             method_name = write_match.group(2)
             data_reg = regs[1] if len(regs) >= 2 else None
 
-            if pending is not None and pending_reg is not None and data_reg == pending_reg:
+            is_pending_value = data_reg == pending_reg
+            is_pending_as_constant = pending_is_tested and data_reg in zero_one_regs
+            if pending is not None and pending_reg is not None and (is_pending_value or is_pending_as_constant):
                 entries.append(
                     ParcelableEntry(
                         name=pending[0],
@@ -249,6 +285,7 @@ def _parse_write_to_parcel(
             pending = None
             pending_reg = None
             pending_is_boolean = False
+            pending_is_tested = False
             awaiting_move_result = None
             i += 1
             continue
@@ -263,12 +300,15 @@ def _parse_write_to_parcel(
                 pending = None
                 pending_reg = None
                 pending_is_boolean = False
+                pending_is_tested = False
                 i += 1
                 continue
 
         # move-result: stores the return value of a previous invoke
         move = match_move_result(stripped)
         if move:
+            zero_one_regs.discard(move.dest_reg)
+            pending_is_tested = False
             if awaiting_move_result is not None:
                 pending = awaiting_move_result
                 pending_reg = move.dest_reg
@@ -287,6 +327,14 @@ def _parse_write_to_parcel(
         for matcher in _CLOBBER_MATCHERS:
             result = matcher(stripped)
             if result is not None:
+                if (
+                    isinstance(result, SmaliConstInstruction)
+                    and result.variant is None
+                    and result.value in ("0x0", "0x1")
+                ):
+                    zero_one_regs.add(result.dest_reg)
+                else:
+                    zero_one_regs.discard(result.dest_reg)
                 if pending_reg is not None and result.dest_reg == pending_reg:
                     if not pending_is_boolean:
                         pending = None
