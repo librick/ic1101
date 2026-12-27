@@ -153,18 +153,27 @@ def _find_out_arg_indices(
     method_end: int,
     reg_to_arg: dict[int, int],
 ) -> set[int]:
-    """Scan after transact() for readFromParcel calls on p-registers."""
+    """Scan after transact() for p-registers that are filled from the reply.
+
+    Parcelable arguments are filled by calling readFromParcel on them:
+        invoke-virtual {p1, v1}, Lcom/example/Foo;->readFromParcel(Landroid/os/Parcel;)V
+    Arrays and collections are filled by passing them to a Parcel read method:
+        invoke-virtual {v1, p1}, Landroid/os/Parcel;->readLongArray([J)V
+    """
     out_indices = set()
     for i in range(transact_line + 1, method_end):
         inv = match_invoke_virtual(lines[i])
         if inv is None:
             continue
-        if inv.method_name != "readFromParcel":
+        if inv.method_name == "readFromParcel":
+            filled_reg = inv.registers[0]
+        elif inv.owner_class == "android/os/Parcel" and inv.method_name.startswith("read") and len(inv.registers) >= 2:
+            filled_reg = inv.registers[1]
+        else:
             continue
-        first_reg = inv.registers[0]
-        if not first_reg.startswith("p"):
+        if not filled_reg.startswith("p"):
             continue
-        p_num = int(first_reg[1:])
+        p_num = int(filled_reg[1:])
         arg_idx = reg_to_arg.get(p_num)
         if arg_idx is not None:
             out_indices.add(arg_idx)
