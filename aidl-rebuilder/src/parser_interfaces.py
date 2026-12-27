@@ -114,11 +114,11 @@ def _extract_transact_info(lines: list[str], start: int, end: int) -> _TransactI
         if len(inv.registers) < 2:
             continue
         code_reg = inv.registers[1]
-        transaction_code = _find_const_for_register(lines, i, code_reg)
+        transaction_code = _find_const_for_register(lines, start, i, code_reg)
         flags_value = None
         if len(inv.registers) >= 5:
             flags_reg = inv.registers[4]
-            flags_value = _find_const_for_register(lines, i, flags_reg)
+            flags_value = _find_const_for_register(lines, start, i, flags_reg)
         return _TransactInfo(
             is_oneway=flags_value == 1,
             transaction_code=transaction_code,
@@ -127,9 +127,11 @@ def _extract_transact_info(lines: list[str], start: int, end: int) -> _TransactI
     return None
 
 
-def _find_const_for_register(lines: list[str], search_from: int, register: str) -> int | None:
+def _find_const_for_register(lines: list[str], method_start: int, search_from: int, register: str) -> int | None:
     """Scan backwards from search_from for the most recent const* assignment to
     the given register. Returns the integer value, or None if not found.
+    The scan stops at method_start, the first line of the method's body:
+    registers are local to a method, so an earlier method's constants are unrelated.
     Skips const-wide since transaction codes and flags are always 32-bit.
 
     Handles all Dalvik const opcodes:
@@ -138,7 +140,7 @@ def _find_const_for_register(lines: list[str], search_from: int, register: str) 
     const      vX, #
     const/high16 vX, #   (value is shifted; we return the raw literal)
     """
-    for i in range(search_from - 1, -1, -1):
+    for i in range(search_from - 1, method_start - 1, -1):
         const = match_const(lines[i])
         if const and const.variant != "wide" and const.dest_reg == register:
             try:

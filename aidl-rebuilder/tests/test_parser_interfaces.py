@@ -294,3 +294,55 @@ def test_parse_constants_from_interface_file_missing_interface_file(tmp_path: Pa
 def test_parse_constants_from_interface_file_rejects_path_that_is_not_a_stub(tmp_path: Path):
     with pytest.raises(StubPathError):
         _parse_constants_from_interface_file(str(tmp_path / "IFoo.smali"))
+
+
+def _write_proxy_methods(tmp_path: Path, methods: list[list[str]]) -> str:
+    lines = [".class Lcom/example/IFoo$Stub$Proxy;"]
+    for method in methods:
+        lines += method
+    proxy_path = tmp_path / "IFoo$Stub$Proxy.smali"
+    proxy_path.write_text("\n".join(lines) + "\n")
+    return str(proxy_path)
+
+
+_ONEWAY_METHOD = [
+    ".method public first()V",
+    "const/4 v4, 0x7",
+    "const/4 v5, 0x1",
+    "invoke-interface {v3, v4, v0, v1, v5}, Landroid/os/IBinder;->transact(ILandroid/os/Parcel;Landroid/os/Parcel;I)Z",
+    ".end method",
+]
+
+
+def test_parse_proxy_file_reads_code_and_flags_from_constants(tmp_path: Path):
+    methods = _parse_proxy_file(_write_proxy_methods(tmp_path, [_ONEWAY_METHOD]))
+    assert [(m.name, m.transaction_code, m.is_oneway) for m in methods] == [("first", 7, True)]
+
+
+def test_parse_proxy_file_does_not_take_code_or_flags_from_an_earlier_method(tmp_path: Path):
+    second = [
+        ".method public second()V",
+        "sget v4, Lcom/example/IFoo$Stub;->TRANSACTION_second:I",
+        "move v5, v6",
+        "invoke-interface {v3, v4, v0, v1, v5}, Landroid/os/IBinder;->transact(ILandroid/os/Parcel;Landroid/os/Parcel;I)Z",
+        ".end method",
+    ]
+    methods = _parse_proxy_file(_write_proxy_methods(tmp_path, [_ONEWAY_METHOD, second]))
+    assert [(m.name, m.transaction_code, m.is_oneway) for m in methods] == [
+        ("first", 7, True),
+        ("second", None, False),
+    ]
+
+
+def test_parse_proxy_file_takes_the_nearest_constant_in_the_method(tmp_path: Path):
+    method = [
+        ".method public third()V",
+        "const/4 v4, 0x1",
+        "invoke-virtual {v0, v4}, Landroid/os/Parcel;->writeInt(I)V",
+        "const/16 v4, 0x8c",
+        "const/4 v5, 0x0",
+        "invoke-interface {v3, v4, v0, v1, v5}, Landroid/os/IBinder;->transact(ILandroid/os/Parcel;Landroid/os/Parcel;I)Z",
+        ".end method",
+    ]
+    methods = _parse_proxy_file(_write_proxy_methods(tmp_path, [method]))
+    assert [(m.name, m.transaction_code, m.is_oneway) for m in methods] == [("third", 140, False)]
