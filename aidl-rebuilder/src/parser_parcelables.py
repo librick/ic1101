@@ -443,11 +443,43 @@ def _match_list_element_loop(
     return [ParcelableEntryPart(writes="element", type=element_type, parcel_method=element_method)], i + 1
 
 
+@dataclasses.dataclass(frozen=True)
+class UnlistedWrite:
+    """A Parcel write in writeToParcel that produced no entry.
+
+    Attributes:
+        line_index: Index of the write in the file's lines.
+        parcel_method: The Parcel.writeXxx method called, e.g. "writeInt".
+        reason: Why there is no entry. "constant": a constant is written, such
+            as a null marker or the other value of a flag. "alternate_branch":
+            the other branch of a write that is listed. "unexplained": the
+            written value could not be traced to a field or a constant.
+    """
+
+    line_index: int
+    parcel_method: str
+    reason: str
+
+
 def _parse_write_to_parcel(
     lines: list[str],
     generic_types: dict[str, str],
 ) -> list[ParcelableEntry]:
     """Parse the writeToParcel method body for serialization entries.
+
+    Entries are returned in serialization order. See _scan_write_to_parcel.
+    """
+    entries, _ = _scan_write_to_parcel(lines, generic_types)
+    return entries
+
+
+def _scan_write_to_parcel(
+    lines: list[str],
+    generic_types: dict[str, str],
+) -> tuple[list[ParcelableEntry], list[UnlistedWrite]]:
+    """Parse the writeToParcel method body for serialization entries.
+
+    Returns the entries, and every Parcel write that produced no entry.
 
     Uses register-level tracking to correctly pair field loads with Parcel
     writes. This handles three serialization patterns:
@@ -569,11 +601,14 @@ def _parse_write_to_parcel(
     Entries are returned in serialization order.
     """
     entries: list[ParcelableEntry] = []
+    # Line index of the write behind each entry, parallel to entries.
+    entry_lines: list[int] = []
+    unlisted: list[UnlistedWrite] = []
 
     # Move to the first writeToParcel method line
     method_line = find_line(lines, _METHOD_WRITE_TO_PARCEL_RE)
     if method_line is None:
-        return entries
+        return entries, unlisted
 
     # Start scanning the method body (line after the declaration)
     i = method_line + 1
@@ -604,6 +639,8 @@ def _parse_write_to_parcel(
     serialized_streams: dict[str, tuple[str, str, str] | None] = {}
     # Register of the collection whose size() result is pending or awaited.
     size_receiver: str | None = None
+    # Registers currently holding a wide (long or double) constant.
+    wide_const_regs: set[str] = set()
     # Registers currently holding a known int constant, and its value.
     const_ints: dict[str, int] = {}
     # boolean[] arrays created in this method, by register: the field stored at
@@ -635,7 +672,12 @@ def _parse_write_to_parcel(
             rejoin = entries_at_label.get(stripped.split()[-1])
             if is_after_return and block and rejoin is not None and len(block) <= rejoin <= block_start:
                 if entries[rejoin - len(block) : rejoin] == block:
+                    unlisted.extend(
+                        UnlistedWrite(line_index=line, parcel_method=entry.parcel_method, reason="alternate_branch")
+                        for entry, line in zip(block, entry_lines[block_start:])
+                    )
                     del entries[block_start:]
+                    del entry_lines[block_start:]
             block_start = len(entries)
             i += 1
             continue
@@ -663,6 +705,7 @@ def _parse_write_to_parcel(
             awaiting_move_result = None
             const_ints.pop(iget.dest_reg, None)
             inline_arrays.pop(iget.dest_reg, None)
+            wide_const_regs.discard(iget.dest_reg)
             i += 1
             continue
 
@@ -711,6 +754,7 @@ def _parse_write_to_parcel(
             pending_is_tested = False
             const_ints.pop(array_length.dest_reg, None)
             inline_arrays.pop(array_length.dest_reg, None)
+            wide_const_regs.discard(array_length.dest_reg)
             i += 1
             continue
 
@@ -721,6 +765,7 @@ def _parse_write_to_parcel(
             size = const_ints.get(size_reg)
             const_ints.pop(array_reg, None)
             inline_arrays.pop(array_reg, None)
+            wide_const_regs.discard(array_reg)
             if array_type == "[Z" and size is not None and size > 0:
                 inline_arrays[array_reg] = [None] * size
             if array_reg == pending_reg:
@@ -770,6 +815,9 @@ def _parse_write_to_parcel(
             holds_constant = data_reg is not None and data_reg in const_ints
             is_pending_value = data_reg == pending_reg and (pending_is_boolean or not holds_constant)
             is_pending_as_constant = pending_is_tested and data_reg is not None and const_ints.get(data_reg) in (0, 1)
+            entries_before = len(entries)
+            after_loop_line: int | None = None
+            holds_any_constant = holds_constant or data_reg in wide_const_regs
             inline_elements = inline_arrays.pop(data_reg, None) if data_reg is not None else None
             if inline_elements is not None and method_name == "writeBooleanArray":
                 filled = [name for name in inline_elements if name is not None]
@@ -803,7 +851,15 @@ def _parse_write_to_parcel(
                     if loop is not None:
                         entry.per_entry, after_loop = loop
                         # Resume at the line after the loop; the += 1 below is undone here.
-                        i = after_loop - 1
+                        after_loop_line = after_loop - 1
+
+            if len(entries) > entries_before:
+                entry_lines.append(i)
+            elif method_name.startswith("write"):
+                reason = "constant" if holds_any_constant else "unexplained"
+                unlisted.append(UnlistedWrite(line_index=i, parcel_method=method_name, reason=reason))
+            if after_loop_line is not None:
+                i = after_loop_line
 
             pending = None
             pending_reg = None
@@ -884,6 +940,7 @@ def _parse_write_to_parcel(
                     parcel_method="writeToParcel",
                 )
             )
+            entry_lines.append(i)
             pending = None
             pending_reg = None
             pending_is_boolean = False
@@ -935,6 +992,7 @@ def _parse_write_to_parcel(
         if move:
             const_ints.pop(move.dest_reg, None)
             inline_arrays.pop(move.dest_reg, None)
+            wide_const_regs.discard(move.dest_reg)
             pending_is_tested = False
             if awaiting_move_result is not None:
                 pending = awaiting_move_result
@@ -961,6 +1019,9 @@ def _parse_write_to_parcel(
             if result is not None:
                 const_ints.pop(result.dest_reg, None)
                 inline_arrays.pop(result.dest_reg, None)
+                wide_const_regs.discard(result.dest_reg)
+                if isinstance(result, SmaliConstInstruction) and result.variant == "wide":
+                    wide_const_regs.add(result.dest_reg)
                 if isinstance(result, SmaliConstInstruction) and result.variant is None:
                     try:
                         const_ints[result.dest_reg] = int(result.value, 0)
@@ -974,7 +1035,7 @@ def _parse_write_to_parcel(
 
         i += 1
 
-    return entries
+    return entries, unlisted
 
 
 def parse_parcelable_file(smali_path: str) -> Parcelable | None:

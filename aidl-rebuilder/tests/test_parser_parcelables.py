@@ -1,5 +1,5 @@
 from models_parcelable import ParcelableEntry, ParcelableEntryPart
-from parser_parcelables import _parse_write_to_parcel
+from parser_parcelables import UnlistedWrite, _parse_write_to_parcel, _scan_write_to_parcel
 
 
 def _write_to_parcel(body: list[str]) -> list[str]:
@@ -968,3 +968,61 @@ def test_parse_write_to_parcel_boxing_of_other_register_is_not_an_entry():
         ]
     )
     assert _parse_write_to_parcel(lines, {}) == []
+
+
+def test_scan_write_to_parcel_reports_constant_write():
+    lines = _write_to_parcel(
+        [
+            "iget-object v1, p0, Lcom/example/Foo;->mData:[B",
+            "if-nez v1, :cond_9",
+            "const/4 v1, -0x1",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            ":cond_9",
+            "const-wide/16 v2, -0x1",
+            "invoke-virtual {p1, v2, v3}, Landroid/os/Parcel;->writeLong(J)V",
+            "return-void",
+        ]
+    )
+    entries, unlisted = _scan_write_to_parcel(lines, {})
+    assert entries == []
+    assert unlisted == [
+        UnlistedWrite(line_index=4, parcel_method="writeInt", reason="constant"),
+        UnlistedWrite(line_index=7, parcel_method="writeLong", reason="constant"),
+    ]
+
+
+def test_scan_write_to_parcel_reports_alternate_branch():
+    lines = _write_to_parcel(
+        [
+            "iget-object v0, p0, Lcom/example/Foo;->mName:Ljava/lang/String;",
+            "if-eqz v0, :cond_c",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V",
+            ":goto_7",
+            "iget v0, p0, Lcom/example/Foo;->mCount:I",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeInt(I)V",
+            "return-void",
+            ":cond_c",
+            "iget-object v0, p0, Lcom/example/Foo;->mName:Ljava/lang/String;",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V",
+            "goto :goto_7",
+        ]
+    )
+    entries, unlisted = _scan_write_to_parcel(lines, {})
+    assert [entry.name for entry in entries] == ["mName", "mCount"]
+    assert unlisted == [UnlistedWrite(line_index=10, parcel_method="writeString", reason="alternate_branch")]
+
+
+def test_scan_write_to_parcel_reports_unexplained_write():
+    lines = _write_to_parcel(
+        [
+            "invoke-static {}, Lcom/example/Clock;->now()I",
+            "move-result v0",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeInt(I)V",
+            "iget v0, p0, Lcom/example/Foo;->mCount:I",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeInt(I)V",
+            "return-void",
+        ]
+    )
+    entries, unlisted = _scan_write_to_parcel(lines, {})
+    assert entries == [_COUNT_ENTRY]
+    assert unlisted == [UnlistedWrite(line_index=3, parcel_method="writeInt", reason="unexplained")]
