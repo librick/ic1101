@@ -25,7 +25,7 @@ def test_parse_write_to_parcel_field_written_directly():
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(name="mName", name_source="field", type="java.lang.String", parcel_method="writeString"),
+        ParcelableEntry(name="mName", name_source="field", type="java.lang.String", write_method="writeString"),
     ]
 
 
@@ -53,13 +53,13 @@ def test_parse_write_to_parcel_object_field_writes_itself():
             name="mName",
             name_source="field",
             type="android.content.ComponentName",
-            parcel_method="writeInt",
+            write_method="writeInt",
             writes="presence",
         ),
         ParcelableEntry(
-            name="mName", name_source="field", type="android.content.ComponentName", parcel_method="writeToParcel"
+            name="mName", name_source="field", type="android.content.ComponentName", write_method="writeToParcel"
         ),
-        ParcelableEntry(name="mCode", name_source="field", type="int", parcel_method="writeInt"),
+        ParcelableEntry(name="mCode", name_source="field", type="int", write_method="writeInt"),
     ]
 
 
@@ -72,9 +72,7 @@ def test_parse_write_to_parcel_interface_typed_field_writes_itself():
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(
-            name="mChild", name_source="field", type="android.os.Parcelable", parcel_method="writeToParcel"
-        ),
+        ParcelableEntry(name="mChild", name_source="field", type="android.os.Parcelable", write_method="writeToParcel"),
     ]
 
 
@@ -89,7 +87,7 @@ def test_parse_write_to_parcel_getter_result_writes_itself():
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
-            name="getIdentity", name_source="method", type="com.example.Identity", parcel_method="writeToParcel"
+            name="getIdentity", name_source="method", type="com.example.Identity", write_method="writeToParcel"
         ),
     ]
 
@@ -117,7 +115,7 @@ def test_parse_write_to_parcel_chained_call_keeps_field_name():
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
-            name="mStartTime", name_source="field", type="java.util.Date", parcel_method="writeLong", writes="getTime()"
+            name="mStartTime", name_source="field", type="java.util.Date", write_method="writeLong", writes="getTime()"
         ),
     ]
 
@@ -139,7 +137,7 @@ def test_parse_write_to_parcel_boolean_copied_into_field_register():
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(name="mFirst", name_source="field", type="boolean", parcel_method="writeInt"),
+        ParcelableEntry(name="mFirst", name_source="field", type="boolean", write_method="writeInt"),
     ]
 
 
@@ -167,8 +165,8 @@ def test_parse_write_to_parcel_boolean_written_from_constant_register():
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(name="mFirst", name_source="field", type="boolean", parcel_method="writeInt"),
-        ParcelableEntry(name="mSecond", name_source="field", type="boolean", parcel_method="writeInt"),
+        ParcelableEntry(name="mFirst", name_source="field", type="boolean", write_method="writeInt"),
+        ParcelableEntry(name="mSecond", name_source="field", type="boolean", write_method="writeInt"),
     ]
 
 
@@ -188,7 +186,7 @@ def test_parse_write_to_parcel_boolean_written_in_each_branch():
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(name="mFlag", name_source="field", type="boolean", parcel_method="writeInt"),
+        ParcelableEntry(name="mFlag", name_source="field", type="boolean", write_method="writeInt"),
     ]
 
 
@@ -225,9 +223,9 @@ def test_parse_write_to_parcel_presence_flag_from_constant_register():
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
-            name="mChild", name_source="field", type="com.example.Bar", parcel_method="writeInt", writes="presence"
+            name="mChild", name_source="field", type="com.example.Bar", write_method="writeInt", writes="presence"
         ),
-        ParcelableEntry(name="mChild", name_source="field", type="com.example.Bar", parcel_method="writeToParcel"),
+        ParcelableEntry(name="mChild", name_source="field", type="com.example.Bar", write_method="writeToParcel"),
     ]
 
 
@@ -250,9 +248,9 @@ def test_parse_write_to_parcel_presence_flag_from_constant_in_field_register():
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
-            name="mName", name_source="field", type="java.lang.String", parcel_method="writeInt", writes="presence"
+            name="mName", name_source="field", type="java.lang.String", write_method="writeInt", writes="presence"
         ),
-        ParcelableEntry(name="mName", name_source="field", type="java.lang.String", parcel_method="writeString"),
+        ParcelableEntry(name="mName", name_source="field", type="java.lang.String", write_method="writeString"),
     ]
 
 
@@ -275,9 +273,9 @@ def test_parse_write_to_parcel_presence_flag_when_null_branch_comes_first():
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
-            name="mChild", name_source="field", type="com.example.Bar", parcel_method="writeInt", writes="presence"
+            name="mChild", name_source="field", type="com.example.Bar", write_method="writeInt", writes="presence"
         ),
-        ParcelableEntry(name="mChild", name_source="field", type="com.example.Bar", parcel_method="writeToParcel"),
+        ParcelableEntry(name="mChild", name_source="field", type="com.example.Bar", write_method="writeToParcel"),
     ]
 
 
@@ -302,10 +300,10 @@ def test_parse_write_to_parcel_value_written_only_when_not_null():
             name="mData",
             name_source="field",
             type="android.os.Parcelable",
-            parcel_method="writeParcelable",
+            write_method="writeParcelable",
             written_if="not_null",
         ),
-        ParcelableEntry(name="mName", name_source="field", type="java.lang.String", parcel_method="writeString"),
+        ParcelableEntry(name="mName", name_source="field", type="java.lang.String", write_method="writeString"),
     ]
 
 
@@ -328,7 +326,7 @@ def test_parse_write_to_parcel_value_written_after_branches_rejoin_is_unconditio
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(name="mName", name_source="field", type="java.lang.String", parcel_method="writeString"),
+        ParcelableEntry(name="mName", name_source="field", type="java.lang.String", write_method="writeString"),
     ]
 
 
@@ -366,9 +364,9 @@ def test_parse_write_to_parcel_array_length_before_array():
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
-            name="mData", name_source="field", type="byte[]", parcel_method="writeInt", writes="size", null_value=-1
+            name="mData", name_source="field", type="byte[]", write_method="writeInt", writes="size", null_value=-1
         ),
-        ParcelableEntry(name="mData", name_source="field", type="byte[]", parcel_method="writeByteArray"),
+        ParcelableEntry(name="mData", name_source="field", type="byte[]", write_method="writeByteArray"),
     ]
 
 
@@ -383,7 +381,7 @@ def test_parse_write_to_parcel_array_length_into_other_register():
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
-            name="mItems", name_source="field", type="com.example.Item[]", parcel_method="writeInt", writes="size"
+            name="mItems", name_source="field", type="com.example.Item[]", write_method="writeInt", writes="size"
         ),
     ]
 
@@ -401,7 +399,7 @@ def test_parse_write_to_parcel_guard_boolean_yields_only_guarded_field():
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(name="mCount", name_source="field", type="int", parcel_method="writeInt"),
+        ParcelableEntry(name="mCount", name_source="field", type="int", write_method="writeInt"),
     ]
 
 
@@ -423,12 +421,12 @@ def test_parse_write_to_parcel_inline_boolean_array():
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(name="mLayerType", name_source="field", type="int", parcel_method="writeInt"),
+        ParcelableEntry(name="mLayerType", name_source="field", type="int", write_method="writeInt"),
         ParcelableEntry(
             name=None,
             name_source="inline_array",
             type="boolean[]",
-            parcel_method="writeBooleanArray",
+            write_method="writeBooleanArray",
             elements=["mFullScreenFlag", "mTransparentFlag"],
         ),
     ]
@@ -454,7 +452,7 @@ def test_parse_write_to_parcel_inline_boolean_array_size_register_reused_for_arr
             name=None,
             name_source="inline_array",
             type="boolean[]",
-            parcel_method="writeBooleanArray",
+            write_method="writeBooleanArray",
             elements=["mFirst", "mSecond"],
         ),
     ]
@@ -475,12 +473,12 @@ def test_parse_write_to_parcel_inline_boolean_array_written_after_other_fields()
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(name="mTiming", name_source="field", type="int", parcel_method="writeInt"),
+        ParcelableEntry(name="mTiming", name_source="field", type="int", write_method="writeInt"),
         ParcelableEntry(
             name=None,
             name_source="inline_array",
             type="boolean[]",
-            parcel_method="writeBooleanArray",
+            write_method="writeBooleanArray",
             elements=["mNotify"],
         ),
     ]
@@ -495,7 +493,7 @@ def test_parse_write_to_parcel_boolean_array_field_is_a_plain_entry():
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(name="mLocation", name_source="field", type="boolean[]", parcel_method="writeBooleanArray"),
+        ParcelableEntry(name="mLocation", name_source="field", type="boolean[]", write_method="writeBooleanArray"),
     ]
 
 
@@ -565,7 +563,7 @@ _MAP_TAIL = [
 
 _MAP_GENERICS = {"mParams": "Ljava/util/HashMap<Ljava/lang/Integer;Ljava/lang/String;>;"}
 _MAP_TYPE = "java.util.HashMap<java.lang.Integer, java.lang.String>"
-_COUNT_ENTRY = ParcelableEntry(name="mCount", name_source="field", type="int", parcel_method="writeInt")
+_COUNT_ENTRY = ParcelableEntry(name="mCount", name_source="field", type="int", write_method="writeInt")
 
 
 def test_parse_write_to_parcel_map_written_entry_by_entry():
@@ -601,14 +599,12 @@ def test_parse_write_to_parcel_map_written_entry_by_entry():
             name="mParams",
             name_source="field",
             type=_MAP_TYPE,
-            parcel_method="writeInt",
+            write_method="writeInt",
             writes="size",
             null_value=-1,
             per_entry=[
-                ParcelableEntryPart(
-                    part="key", type="java.lang.Integer", parcel_method="writeInt", writes="intValue()"
-                ),
-                ParcelableEntryPart(part="value", type="java.lang.String", parcel_method="writeString"),
+                ParcelableEntryPart(part="key", type="java.lang.Integer", write_method="writeInt", writes="intValue()"),
+                ParcelableEntryPart(part="value", type="java.lang.String", write_method="writeString"),
             ],
         ),
         _COUNT_ENTRY,
@@ -641,8 +637,8 @@ def test_parse_write_to_parcel_map_with_key_written_directly():
     entries = _parse_write_to_parcel(lines, {}, {})
     assert entries[0].writes == "size"
     assert entries[0].per_entry == [
-        ParcelableEntryPart(part="key", type="java.lang.String", parcel_method="writeString"),
-        ParcelableEntryPart(part="value", type="java.lang.Object", parcel_method="writeValue"),
+        ParcelableEntryPart(part="key", type="java.lang.String", write_method="writeString"),
+        ParcelableEntryPart(part="value", type="java.lang.Object", write_method="writeValue"),
     ]
     assert entries[1:] == [_COUNT_ENTRY]
 
@@ -651,7 +647,7 @@ def test_parse_write_to_parcel_collection_size_without_loop():
     lines = _write_to_parcel([*_MAP_HEAD, *_MAP_TAIL])
     assert _parse_write_to_parcel(lines, _MAP_GENERICS, {}) == [
         ParcelableEntry(
-            name="mParams", name_source="field", type=_MAP_TYPE, parcel_method="writeInt", writes="size", null_value=-1
+            name="mParams", name_source="field", type=_MAP_TYPE, write_method="writeInt", writes="size", null_value=-1
         ),
         _COUNT_ENTRY,
     ]
@@ -681,7 +677,7 @@ def test_parse_write_to_parcel_map_loop_of_other_shape_has_no_per_entry():
     )
     assert _parse_write_to_parcel(lines, _MAP_GENERICS, {}) == [
         ParcelableEntry(
-            name="mParams", name_source="field", type=_MAP_TYPE, parcel_method="writeInt", writes="size", null_value=-1
+            name="mParams", name_source="field", type=_MAP_TYPE, write_method="writeInt", writes="size", null_value=-1
         ),
         _COUNT_ENTRY,
     ]
@@ -715,8 +711,8 @@ def test_parse_write_to_parcel_field_written_in_either_branch_is_one_entry():
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(name="mId", name_source="field", type="java.lang.String", parcel_method="writeString"),
-        ParcelableEntry(name="mName", name_source="field", type="java.lang.String", parcel_method="writeString"),
+        ParcelableEntry(name="mId", name_source="field", type="java.lang.String", write_method="writeString"),
+        ParcelableEntry(name="mName", name_source="field", type="java.lang.String", write_method="writeString"),
         _COUNT_ENTRY,
     ]
 
@@ -742,11 +738,11 @@ def test_parse_write_to_parcel_block_after_return_with_other_entries_is_kept():
             name="mName",
             name_source="field",
             type="java.lang.String",
-            parcel_method="writeString",
+            write_method="writeString",
             written_if="not_null",
         ),
         _COUNT_ENTRY,
-        ParcelableEntry(name="mFallback", name_source="field", type="java.lang.String", parcel_method="writeString"),
+        ParcelableEntry(name="mFallback", name_source="field", type="java.lang.String", write_method="writeString"),
     ]
 
 
@@ -767,7 +763,7 @@ def test_parse_write_to_parcel_main_path_after_return_is_kept():
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
-            name="mData", name_source="field", type="byte[]", parcel_method="writeByteArray", written_if="not_null"
+            name="mData", name_source="field", type="byte[]", write_method="writeByteArray", written_if="not_null"
         ),
     ]
 
@@ -814,9 +810,9 @@ def test_parse_write_to_parcel_list_written_element_by_element():
             name="mSlot",
             name_source="field",
             type=_LIST_TYPE,
-            parcel_method="writeInt",
+            write_method="writeInt",
             writes="size",
-            per_entry=[ParcelableEntryPart(part="element", type="java.util.Map", parcel_method="writeMap")],
+            per_entry=[ParcelableEntryPart(part="element", type="java.util.Map", write_method="writeMap")],
         ),
         _COUNT_ENTRY,
     ]
@@ -838,7 +834,7 @@ def test_parse_write_to_parcel_list_loop_without_reload_and_with_unboxing():
     entries = _parse_write_to_parcel(lines, {}, {})
     assert entries[0].writes == "size"
     assert entries[0].per_entry == [
-        ParcelableEntryPart(part="element", type="java.lang.Integer", parcel_method="writeInt", writes="intValue()"),
+        ParcelableEntryPart(part="element", type="java.lang.Integer", write_method="writeInt", writes="intValue()"),
     ]
     assert entries[1:] == [_COUNT_ENTRY]
 
@@ -857,7 +853,7 @@ def test_parse_write_to_parcel_list_loop_reloading_another_field_has_no_per_entr
     )
     entries = _parse_write_to_parcel(lines, _LIST_GENERICS, {})
     assert entries[0] == ParcelableEntry(
-        name="mSlot", name_source="field", type=_LIST_TYPE, parcel_method="writeInt", writes="size"
+        name="mSlot", name_source="field", type=_LIST_TYPE, write_method="writeInt", writes="size"
     )
 
 
@@ -906,7 +902,7 @@ def test_parse_write_to_parcel_field_written_as_java_serialized_bytes():
             name="mPlayer",
             name_source="field",
             type="java.lang.Object",
-            parcel_method="writeByteArray",
+            write_method="writeByteArray",
             writes="java_serialized",
         ),
     ]
@@ -967,8 +963,8 @@ def test_parse_write_to_parcel_boolean_getter_boxed_for_write_value():
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(name="getAppId", name_source="method", type="int", parcel_method="writeInt"),
-        ParcelableEntry(name="isDown", name_source="method", type="boolean", parcel_method="writeValue"),
+        ParcelableEntry(name="getAppId", name_source="method", type="int", write_method="writeInt"),
+        ParcelableEntry(name="isDown", name_source="method", type="boolean", write_method="writeValue"),
     ]
 
 
@@ -983,7 +979,7 @@ def test_parse_write_to_parcel_boxed_long_field():
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(name="mTime", name_source="field", type="long", parcel_method="writeValue"),
+        ParcelableEntry(name="mTime", name_source="field", type="long", write_method="writeValue"),
     ]
 
 
@@ -1003,7 +999,7 @@ def test_parse_write_to_parcel_boolean_getter_written_as_int():
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(name="isEnabled", name_source="method", type="boolean", parcel_method="writeInt"),
+        ParcelableEntry(name="isEnabled", name_source="method", type="boolean", write_method="writeInt"),
     ]
 
 
@@ -1051,8 +1047,8 @@ def test_scan_write_to_parcel_reports_constant_write():
     entries, unlisted = _scan_write_to_parcel(lines, {}, {})
     assert entries == []
     assert unlisted == [
-        UnlistedWrite(line_index=4, parcel_method="writeInt", reason="constant"),
-        UnlistedWrite(line_index=7, parcel_method="writeLong", reason="constant"),
+        UnlistedWrite(line_index=4, write_method="writeInt", reason="constant"),
+        UnlistedWrite(line_index=7, write_method="writeLong", reason="constant"),
     ]
 
 
@@ -1074,7 +1070,7 @@ def test_scan_write_to_parcel_reports_alternate_branch():
     )
     entries, unlisted = _scan_write_to_parcel(lines, {}, {})
     assert [entry.name for entry in entries] == ["mName", "mCount"]
-    assert unlisted == [UnlistedWrite(line_index=10, parcel_method="writeString", reason="alternate_branch")]
+    assert unlisted == [UnlistedWrite(line_index=10, write_method="writeString", reason="alternate_branch")]
 
 
 def test_scan_write_to_parcel_reports_unexplained_write():
@@ -1090,7 +1086,7 @@ def test_scan_write_to_parcel_reports_unexplained_write():
     )
     entries, unlisted = _scan_write_to_parcel(lines, {}, {})
     assert entries == [_COUNT_ENTRY]
-    assert unlisted == [UnlistedWrite(line_index=3, parcel_method="writeInt", reason="unexplained")]
+    assert unlisted == [UnlistedWrite(line_index=3, write_method="writeInt", reason="unexplained")]
 
 
 def test_parse_write_to_parcel_null_constant_in_later_block_sets_null_value():
@@ -1117,13 +1113,13 @@ def test_parse_write_to_parcel_null_constant_in_later_block_sets_null_value():
             name="mDate",
             name_source="field",
             type="java.util.Date",
-            parcel_method="writeLong",
+            write_method="writeLong",
             writes="getTime()",
             null_value=-1,
         ),
         _COUNT_ENTRY,
     ]
-    assert unlisted == [UnlistedWrite(line_index=12, parcel_method="writeLong", reason="null_value")]
+    assert unlisted == [UnlistedWrite(line_index=12, write_method="writeLong", reason="null_value")]
 
 
 def test_parse_write_to_parcel_null_constant_before_entry_sets_null_value():
@@ -1147,11 +1143,11 @@ def test_parse_write_to_parcel_null_constant_before_entry_sets_null_value():
     entries, unlisted = _scan_write_to_parcel(lines, {}, {})
     assert entries == [
         ParcelableEntry(
-            name="mData", name_source="field", type="byte[]", parcel_method="writeInt", writes="size", null_value=-1
+            name="mData", name_source="field", type="byte[]", write_method="writeInt", writes="size", null_value=-1
         ),
-        ParcelableEntry(name="mData", name_source="field", type="byte[]", parcel_method="writeByteArray"),
+        ParcelableEntry(name="mData", name_source="field", type="byte[]", write_method="writeByteArray"),
     ]
-    assert unlisted == [UnlistedWrite(line_index=4, parcel_method="writeInt", reason="null_value")]
+    assert unlisted == [UnlistedWrite(line_index=4, write_method="writeInt", reason="null_value")]
 
 
 def test_parse_write_to_parcel_presence_flag_zero_is_not_a_null_value():
@@ -1173,7 +1169,7 @@ def test_parse_write_to_parcel_presence_flag_zero_is_not_a_null_value():
     )
     entries, unlisted = _scan_write_to_parcel(lines, {}, {})
     assert [entry.null_value for entry in entries] == [None, None]
-    assert unlisted == [UnlistedWrite(line_index=11, parcel_method="writeInt", reason="constant")]
+    assert unlisted == [UnlistedWrite(line_index=11, write_method="writeInt", reason="constant")]
 
 
 def test_parse_write_to_parcel_null_constant_with_no_matching_entry_stays_constant():
@@ -1189,7 +1185,7 @@ def test_parse_write_to_parcel_null_constant_with_no_matching_entry_stays_consta
     )
     entries, unlisted = _scan_write_to_parcel(lines, {}, {})
     assert entries == []
-    assert unlisted == [UnlistedWrite(line_index=4, parcel_method="writeInt", reason="constant")]
+    assert unlisted == [UnlistedWrite(line_index=4, write_method="writeInt", reason="constant")]
 
 
 _GETTER_CLASS = [
@@ -1267,9 +1263,9 @@ def test_parse_write_to_parcel_getter_returning_field_is_that_field():
     )
     getters, _ = _parse_field_getters(_GETTER_CLASS)
     assert _parse_write_to_parcel(lines, {}, getters) == [
-        ParcelableEntry(name="mAppId", name_source="field", type="int", parcel_method="writeInt"),
-        ParcelableEntry(name="mIsDown", name_source="field", type="boolean", parcel_method="writeValue"),
-        ParcelableEntry(name="getTotal", name_source="method", type="int", parcel_method="writeInt"),
+        ParcelableEntry(name="mAppId", name_source="field", type="int", write_method="writeInt"),
+        ParcelableEntry(name="mIsDown", name_source="field", type="boolean", write_method="writeValue"),
+        ParcelableEntry(name="getTotal", name_source="method", type="int", write_method="writeInt"),
     ]
 
 
@@ -1347,9 +1343,9 @@ def test_parse_parcelable_file_names_getter_entries_after_fields(tmp_path: Path)
     parcelable = parse_parcelable_file(child_path)
     assert parcelable is not None
     assert parcelable.serialization == [
-        ParcelableEntry(name="getAppId", name_source="method", type="int", parcel_method="writeInt"),
-        ParcelableEntry(name="mListId", name_source="field", type="int", parcel_method="writeInt"),
-        ParcelableEntry(name="mPosition", name_source="field", type="int", parcel_method="writeInt"),
+        ParcelableEntry(name="getAppId", name_source="method", type="int", write_method="writeInt"),
+        ParcelableEntry(name="mListId", name_source="field", type="int", write_method="writeInt"),
+        ParcelableEntry(name="mPosition", name_source="field", type="int", write_method="writeInt"),
     ]
 
 
@@ -1381,7 +1377,7 @@ def test_parse_write_to_parcel_enum_written_by_name():
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
-            name="type", name_source="field", type="com.example.Foo$Kind", parcel_method="writeString", writes="name()"
+            name="type", name_source="field", type="com.example.Foo$Kind", write_method="writeString", writes="name()"
         ),
     ]
 
@@ -1403,7 +1399,7 @@ def test_parse_write_to_parcel_call_with_constant_arguments():
             name="mName",
             name_source="field",
             type="java.lang.String",
-            parcel_method="writeString",
+            write_method="writeString",
             writes="substring(0, 40)",
         ),
     ]
@@ -1426,7 +1422,7 @@ def test_parse_write_to_parcel_two_chained_calls():
             name="mOwner",
             name_source="field",
             type="com.example.Owner",
-            parcel_method="writeInt",
+            write_method="writeInt",
             writes="getId().intValue()",
         ),
     ]

@@ -12,8 +12,9 @@ class ParcelableEntryPart:
     type: str
     """Java type name of that part (e.g. 'java.lang.Integer')."""
 
-    parcel_method: str
-    """The Parcel.writeXxx method used to serialize that part."""
+    write_method: str
+    """The method called to write that part, with the same meaning as
+    ParcelableEntry.write_method."""
 
     writes: str | None = None
     """What this write carries when it is not the part itself, with the same
@@ -40,9 +41,10 @@ class ParcelableEntry:
     type: str
     """Java type name (e.g. 'String', 'int', 'ArrayList<Foo>')."""
 
-    parcel_method: str
-    """The Parcel.writeXxx method used to serialize this entry (e.g. 'writeString', 'writeInt'),
-    or 'writeToParcel' when the value's own writeToParcel is called with the Parcel."""
+    write_method: str
+    """The method called to perform this write: a Parcel method called with the
+    value (e.g. 'writeString', 'writeInt'), or 'writeToParcel' when the value's
+    own writeToParcel is called with the Parcel."""
 
     elements: list[str] | None = None
     """For an 'inline_array' entry, the field stored at each array index, in index order."""

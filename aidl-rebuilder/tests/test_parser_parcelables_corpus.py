@@ -35,7 +35,7 @@ def test_every_parcel_write_is_listed_or_explained():
         lines = read_file_lines(path)
         _, unlisted = _scan_write_to_parcel(lines, parse_field_generic_types(lines), {})
         unexplained.extend(
-            f"{path}:{write.line_index + 1}: {write.parcel_method}"
+            f"{path}:{write.line_index + 1}: {write.write_method}"
             for write in unlisted
             if write.reason == "unexplained"
         )

@@ -42,7 +42,7 @@ class ParcelableWriterYaml(ParcelableWriter):
             "name": entry.name,
             "name_source": entry.name_source,
             "type": entry.type,
-            "parcel_method": entry.parcel_method,
+            "write_method": entry.write_method,
         }
         if entry.elements is not None:
             result["elements"] = entry.elements
@@ -60,7 +60,7 @@ class ParcelableWriterYaml(ParcelableWriter):
         result: dict = {
             "part": part.part,
             "type": part.type,
-            "parcel_method": part.parcel_method,
+            "write_method": part.write_method,
         }
         if part.writes is not None:
             result["writes"] = part.writes

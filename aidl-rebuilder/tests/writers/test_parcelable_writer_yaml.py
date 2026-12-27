@@ -22,9 +22,9 @@ def _write(entries: list[ParcelableEntry]) -> list[dict]:
 
 
 def test_write_plain_entry_has_no_elements_key():
-    entries = [ParcelableEntry(name="mCount", name_source="field", type="int", parcel_method="writeInt")]
+    entries = [ParcelableEntry(name="mCount", name_source="field", type="int", write_method="writeInt")]
     assert _write(entries) == [
-        {"name": "mCount", "name_source": "field", "type": "int", "parcel_method": "writeInt"},
+        {"name": "mCount", "name_source": "field", "type": "int", "write_method": "writeInt"},
     ]
 
 
@@ -34,7 +34,7 @@ def test_write_inline_array_entry_lists_elements():
             name=None,
             name_source="inline_array",
             type="boolean[]",
-            parcel_method="writeBooleanArray",
+            write_method="writeBooleanArray",
             elements=["mFirst", "mSecond"],
         )
     ]
@@ -43,7 +43,7 @@ def test_write_inline_array_entry_lists_elements():
             "name": None,
             "name_source": "inline_array",
             "type": "boolean[]",
-            "parcel_method": "writeBooleanArray",
+            "write_method": "writeBooleanArray",
             "elements": ["mFirst", "mSecond"],
         },
     ]
@@ -55,13 +55,11 @@ def test_write_size_entry_lists_per_entry_writes():
             name="mParams",
             name_source="field",
             type="java.util.HashMap<java.lang.Integer, java.lang.String>",
-            parcel_method="writeInt",
+            write_method="writeInt",
             writes="size",
             per_entry=[
-                ParcelableEntryPart(
-                    part="key", type="java.lang.Integer", parcel_method="writeInt", writes="intValue()"
-                ),
-                ParcelableEntryPart(part="value", type="java.lang.String", parcel_method="writeString"),
+                ParcelableEntryPart(part="key", type="java.lang.Integer", write_method="writeInt", writes="intValue()"),
+                ParcelableEntryPart(part="value", type="java.lang.String", write_method="writeString"),
             ],
         )
     ]
@@ -70,11 +68,11 @@ def test_write_size_entry_lists_per_entry_writes():
             "name": "mParams",
             "name_source": "field",
             "type": "java.util.HashMap<java.lang.Integer, java.lang.String>",
-            "parcel_method": "writeInt",
+            "write_method": "writeInt",
             "writes": "size",
             "per_entry": [
-                {"part": "key", "type": "java.lang.Integer", "parcel_method": "writeInt", "writes": "intValue()"},
-                {"part": "value", "type": "java.lang.String", "parcel_method": "writeString"},
+                {"part": "key", "type": "java.lang.Integer", "write_method": "writeInt", "writes": "intValue()"},
+                {"part": "value", "type": "java.lang.String", "write_method": "writeString"},
             ],
         },
     ]
@@ -83,7 +81,7 @@ def test_write_size_entry_lists_per_entry_writes():
 def test_write_entry_with_null_value():
     entries = [
         ParcelableEntry(
-            name="mData", name_source="field", type="byte[]", parcel_method="writeInt", writes="size", null_value=-1
+            name="mData", name_source="field", type="byte[]", write_method="writeInt", writes="size", null_value=-1
         )
     ]
     assert _write(entries) == [
@@ -91,7 +89,7 @@ def test_write_entry_with_null_value():
             "name": "mData",
             "name_source": "field",
             "type": "byte[]",
-            "parcel_method": "writeInt",
+            "write_method": "writeInt",
             "writes": "size",
             "null_value": -1,
         },
@@ -104,7 +102,7 @@ def test_write_entry_with_written_if():
             name="mData",
             name_source="field",
             type="android.os.Parcelable",
-            parcel_method="writeParcelable",
+            write_method="writeParcelable",
             written_if="not_null",
         )
     ]
@@ -113,7 +111,7 @@ def test_write_entry_with_written_if():
             "name": "mData",
             "name_source": "field",
             "type": "android.os.Parcelable",
-            "parcel_method": "writeParcelable",
+            "write_method": "writeParcelable",
             "written_if": "not_null",
         },
     ]

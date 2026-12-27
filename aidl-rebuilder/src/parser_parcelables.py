@@ -387,8 +387,8 @@ def _match_map_entry_loop(lines: list[str], start: int, map_reg: str) -> tuple[l
         return None
 
     parts = [
-        ParcelableEntryPart(part="key", type=key_type, parcel_method=key_method, writes=key_call),
-        ParcelableEntryPart(part="value", type=value_type, parcel_method=value_method, writes=value_call),
+        ParcelableEntryPart(part="key", type=key_type, write_method=key_method, writes=key_call),
+        ParcelableEntryPart(part="value", type=value_type, write_method=value_method, writes=value_call),
     ]
     return parts, i + 1
 
@@ -471,7 +471,7 @@ def _match_list_element_loop(
     if i is None or not lines[i].strip().startswith("goto"):
         return None
 
-    part = ParcelableEntryPart(part="element", type=element_type, parcel_method=element_method, writes=element_call)
+    part = ParcelableEntryPart(part="element", type=element_type, write_method=element_method, writes=element_call)
     return [part], i + 1
 
 
@@ -575,7 +575,7 @@ class UnlistedWrite:
 
     Attributes:
         line_index: Index of the write in the file's lines.
-        parcel_method: The Parcel.writeXxx method called, e.g. "writeInt".
+        write_method: The Parcel.writeXxx method called, e.g. "writeInt".
         reason: Why there is no entry. "null_value": the constant written in
             place of a listed entry when its field is null; that entry's
             null_value records it. "constant": another constant is written, such
@@ -585,7 +585,7 @@ class UnlistedWrite:
     """
 
     line_index: int
-    parcel_method: str
+    write_method: str
     reason: str
 
 
@@ -875,7 +875,7 @@ def _scan_write_to_parcel(
                         if kept.writes != dropped.writes:
                             kept.writes = None
                     unlisted.extend(
-                        UnlistedWrite(line_index=line, parcel_method=entry.parcel_method, reason="alternate_branch")
+                        UnlistedWrite(line_index=line, write_method=entry.write_method, reason="alternate_branch")
                         for entry, line in zip(block, entry_lines[block_start:])
                     )
                     del entries[block_start:]
@@ -1045,7 +1045,7 @@ def _scan_write_to_parcel(
                             name=None,
                             name_source="inline_array",
                             type="boolean[]",
-                            parcel_method=method_name,
+                            write_method=method_name,
                             elements=filled,
                         )
                     )
@@ -1054,7 +1054,7 @@ def _scan_write_to_parcel(
                     name=pending[0],
                     name_source=pending[2],
                     type=pending[1],
-                    parcel_method=method_name,
+                    write_method=method_name,
                 )
                 entries.append(entry)
                 if is_pending_as_constant and not pending_is_boolean:
@@ -1079,7 +1079,7 @@ def _scan_write_to_parcel(
                 # A null constant written earlier for this field stands in for this entry.
                 new_entry = entries[-1]
                 deferred = deferred_null_values.get(new_entry.name) if new_entry.name is not None else None
-                if deferred is not None and deferred[0] == new_entry.parcel_method and new_entry.writes != "presence":
+                if deferred is not None and deferred[0] == new_entry.write_method and new_entry.writes != "presence":
                     new_entry.null_value = deferred[1]
                     unlisted[deferred[2]] = dataclasses.replace(unlisted[deferred[2]], reason="null_value")
                     del deferred_null_values[new_entry.name]
@@ -1093,7 +1093,7 @@ def _scan_write_to_parcel(
                             e
                             for e in entries
                             if e.name == null_path_field
-                            and e.parcel_method == method_name
+                            and e.write_method == method_name
                             and e.writes != "presence"
                             and e.null_value is None
                         ),
@@ -1104,7 +1104,7 @@ def _scan_write_to_parcel(
                         reason = "null_value"
                     else:
                         deferred_null_values[null_path_field] = (method_name, constant, len(unlisted))
-                unlisted.append(UnlistedWrite(line_index=i, parcel_method=method_name, reason=reason))
+                unlisted.append(UnlistedWrite(line_index=i, write_method=method_name, reason=reason))
             null_path_field = None
             if after_loop_line is not None:
                 i = after_loop_line
@@ -1188,7 +1188,7 @@ def _scan_write_to_parcel(
                     name=pending[0],
                     name_source=pending[2],
                     type=pending[1],
-                    parcel_method="writeToParcel",
+                    write_method="writeToParcel",
                 )
             )
             entry_lines.append(i)
