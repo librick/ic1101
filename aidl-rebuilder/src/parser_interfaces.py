@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 import logging
 import re
-import os
 
 from utils import read_file_lines
 from models_aidl import (
@@ -23,6 +22,7 @@ from parser_smali import (
     match_local,
     match_method,
     match_param,
+    parse_class_directive,
     parse_signature_annotation,
 )
 from parser_jvm_types import (
@@ -425,23 +425,35 @@ def _parse_proxy_and_stub_file(proxy_path: str, stub_path: str) -> tuple[str, li
 
 
 @dataclass
-class ProxyPathMetadata:
+class ProxyClassMetadata:
     interface_name: str
     package: str
 
 
-def _extract_proxy_path_metadata(proxy_path: str) -> ProxyPathMetadata:
-    """Extracts the interface name and package from a $Stub$Proxy.smali file path."""
-    basename = os.path.basename(proxy_path)
-    interface_name = basename.replace("$Stub$Proxy.smali", "")
-    parts = os.path.dirname(proxy_path).split(os.sep)
-    pkg_start = next(
-        (i for i, p in enumerate(parts) if p in ("com", "org", "net", "jp", "android")),
-        None,
-    )
-    package = ".".join(parts[pkg_start:]) if pkg_start is not None else ""
+class ProxyClassError(Exception):
+    pass
 
-    return ProxyPathMetadata(interface_name=interface_name, package=package)
+
+# Suffix of the class name of the proxy that the AIDL compiler nests in an interface's stub.
+_PROXY_CLASS_SUFFIX = "$Stub$Proxy"
+
+
+def _parse_proxy_class_metadata(proxy_path: str) -> ProxyClassMetadata:
+    """Reads the interface name and package from a $Stub$Proxy.smali file's .class directive.
+
+    For `.class Lcom/example/IFoo$Stub$Proxy;` the interface is IFoo in com.example.
+    """
+    class_directive = parse_class_directive(read_file_lines(proxy_path))
+    if class_directive is None:
+        raise ProxyClassError(f"no .class directive in proxy file: {proxy_path}")
+    if not class_directive.class_name.endswith(_PROXY_CLASS_SUFFIX):
+        raise ProxyClassError(
+            f"class {class_directive.jvm_class_path} is not a {_PROXY_CLASS_SUFFIX} class in proxy file: {proxy_path}"
+        )
+    return ProxyClassMetadata(
+        interface_name=class_directive.class_name.removesuffix(_PROXY_CLASS_SUFFIX),
+        package=class_directive.package,
+    )
 
 
 def parse_interfaces(
@@ -451,7 +463,7 @@ def parse_interfaces(
     """Parses a list of proxy and stub file paths into a list of AIDL interfaces."""
     interfaces = []
     for proxy_path, stub_path in zip(proxy_paths, stub_paths):
-        meta = _extract_proxy_path_metadata(proxy_path)
+        meta = _parse_proxy_class_metadata(proxy_path)
         descriptor, methods = _parse_proxy_and_stub_file(proxy_path, stub_path)
         constants = _parse_constants_from_stub_file(stub_path)
         interfaces.append(

@@ -1,7 +1,9 @@
 from pathlib import Path
 
 from models_aidl import Arg, Method
-from parser_interfaces import _parse_proxy_file
+import pytest
+
+from parser_interfaces import ProxyClassError, ProxyClassMetadata, _parse_proxy_class_metadata, _parse_proxy_file
 
 _TRANSACT = [
     "iget-object v3, p0, Lcom/example/IFoo$Stub$Proxy;->mRemote:Landroid/os/IBinder;",
@@ -153,3 +155,58 @@ def test_parse_proxy_file_reply_reads_without_arguments_leave_args_in(tmp_path: 
         Arg(type="int", name=None, direction="in"),
         Arg(type="int[]", name=None, direction="in"),
     ]
+
+
+def _write_proxy(root: Path, relative_path: str, class_line: str) -> str:
+    path = root / relative_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(class_line + "\n.super Ljava/lang/Object;\n")
+    return str(path)
+
+
+def test_parse_proxy_class_metadata(tmp_path: Path):
+    path = _write_proxy(
+        tmp_path,
+        "vendor-app-smali/App/com/example/service/IFoo$Stub$Proxy.smali",
+        ".class Lcom/example/service/IFoo$Stub$Proxy;",
+    )
+    assert _parse_proxy_class_metadata(path) == ProxyClassMetadata(interface_name="IFoo", package="com.example.service")
+
+
+def test_parse_proxy_class_metadata_ignores_directories_above_the_package(tmp_path: Path):
+    path = _write_proxy(
+        tmp_path,
+        "android/com/checkout/vendor-app-smali/App/com/example/IFoo$Stub$Proxy.smali",
+        ".class Lcom/example/IFoo$Stub$Proxy;",
+    )
+    assert _parse_proxy_class_metadata(path) == ProxyClassMetadata(interface_name="IFoo", package="com.example")
+
+
+def test_parse_proxy_class_metadata_with_other_package_root(tmp_path: Path):
+    path = _write_proxy(
+        tmp_path,
+        "vendor-app-smali/App/de/example/IFoo$Stub$Proxy.smali",
+        ".class Lde/example/IFoo$Stub$Proxy;",
+    )
+    assert _parse_proxy_class_metadata(path) == ProxyClassMetadata(interface_name="IFoo", package="de.example")
+
+
+def test_parse_proxy_class_metadata_for_interface_nested_in_a_class(tmp_path: Path):
+    path = _write_proxy(
+        tmp_path,
+        "vendor-app-smali/App/com/example/Outer$IInner$Stub$Proxy.smali",
+        ".class Lcom/example/Outer$IInner$Stub$Proxy;",
+    )
+    assert _parse_proxy_class_metadata(path) == ProxyClassMetadata(interface_name="Outer$IInner", package="com.example")
+
+
+def test_parse_proxy_class_metadata_without_class_directive(tmp_path: Path):
+    path = _write_proxy(tmp_path, "com/example/IFoo$Stub$Proxy.smali", "# no class line")
+    with pytest.raises(ProxyClassError):
+        _parse_proxy_class_metadata(path)
+
+
+def test_parse_proxy_class_metadata_for_class_that_is_not_a_proxy(tmp_path: Path):
+    path = _write_proxy(tmp_path, "com/example/IFoo$Stub$Proxy.smali", ".class public Lcom/example/Other;")
+    with pytest.raises(ProxyClassError):
+        _parse_proxy_class_metadata(path)
