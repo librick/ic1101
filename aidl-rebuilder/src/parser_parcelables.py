@@ -450,8 +450,10 @@ class UnlistedWrite:
     Attributes:
         line_index: Index of the write in the file's lines.
         parcel_method: The Parcel.writeXxx method called, e.g. "writeInt".
-        reason: Why there is no entry. "constant": a constant is written, such
-            as a null marker or the other value of a flag. "alternate_branch":
+        reason: Why there is no entry. "null_value": the constant written in
+            place of a listed entry when its field is null; that entry's
+            null_value records it. "constant": another constant is written, such
+            as the other value of a flag. "alternate_branch":
             the other branch of a write that is listed. "unexplained": the
             written value could not be traced to a field or a constant.
     """
@@ -581,6 +583,19 @@ def _scan_write_to_parcel(
         # p1.writeByteArray(v3)
         invoke-virtual {p1, v3}, Landroid/os/Parcel;->writeByteArray([B)V
 
+    11. constant written in place of a value when the field is null (recorded as
+        `null_value` on the entry for the same call on the non-null branch):
+        # v1 = this.mData
+        iget-object v1, p0, Lcom/example/MyClass;->mData:[B
+        if-nez v1, :cond_1d
+        # p1.writeInt(-1)
+        const/4 v1, -0x1
+        invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V
+        ...
+        :cond_1d
+        # p1.writeInt(v1.length)   <- this entry gets null_value: -1
+        ...
+
     A branch the compiler placed after the method's return and that jumps back
     into the method is the alternative to the code just before the label it
     jumps to. When both write the same entries, the value is written once, so
@@ -639,8 +654,15 @@ def _scan_write_to_parcel(
     serialized_streams: dict[str, tuple[str, str, str] | None] = {}
     # Register of the collection whose size() result is pending or awaited.
     size_receiver: str | None = None
-    # Registers currently holding a wide (long or double) constant.
-    wide_const_regs: set[str] = set()
+    # Registers currently holding a known wide (long) constant, and its value.
+    wide_consts: dict[str, int] = {}
+    # Labels reached when a field is null, mapped to that field's name.
+    null_branch_labels: dict[str, str] = {}
+    # Name of the field that is known to be null on the path being read.
+    null_path_field: str | None = None
+    # Null constants written before the entry they stand in for was emitted:
+    # field name -> (Parcel method, constant, index of the write in unlisted).
+    deferred_null_values: dict[str, tuple[str, int, int]] = {}
     # Registers currently holding a known int constant, and its value.
     const_ints: dict[str, int] = {}
     # boolean[] arrays created in this method, by register: the field stored at
@@ -656,12 +678,14 @@ def _scan_write_to_parcel(
 
         if stripped.startswith(":"):
             entries_at_label[stripped] = len(entries)
+            null_path_field = null_branch_labels.get(stripped)
             i += 1
             continue
 
         if stripped.startswith(("return", "throw")):
             is_after_return = True
             block_start = len(entries)
+            null_path_field = None
             i += 1
             continue
 
@@ -679,6 +703,7 @@ def _scan_write_to_parcel(
                     del entries[block_start:]
                     del entry_lines[block_start:]
             block_start = len(entries)
+            null_path_field = None
             i += 1
             continue
 
@@ -705,7 +730,7 @@ def _scan_write_to_parcel(
             awaiting_move_result = None
             const_ints.pop(iget.dest_reg, None)
             inline_arrays.pop(iget.dest_reg, None)
-            wide_const_regs.discard(iget.dest_reg)
+            wide_consts.pop(iget.dest_reg, None)
             i += 1
             continue
 
@@ -742,6 +767,12 @@ def _scan_write_to_parcel(
             and (pending_is_boolean or pending[1] not in _PRIMITIVE_TYPES)
         ):
             pending_is_tested = True
+            if not pending_is_boolean and pending[0] is not None:
+                # if-eqz jumps away when the value is null; if-nez falls through when it is.
+                if stripped.startswith("if-eqz"):
+                    null_branch_labels[stripped.split()[-1]] = pending[0]
+                else:
+                    null_path_field = pending[0]
             i += 1
             continue
 
@@ -754,7 +785,7 @@ def _scan_write_to_parcel(
             pending_is_tested = False
             const_ints.pop(array_length.dest_reg, None)
             inline_arrays.pop(array_length.dest_reg, None)
-            wide_const_regs.discard(array_length.dest_reg)
+            wide_consts.pop(array_length.dest_reg, None)
             i += 1
             continue
 
@@ -765,7 +796,7 @@ def _scan_write_to_parcel(
             size = const_ints.get(size_reg)
             const_ints.pop(array_reg, None)
             inline_arrays.pop(array_reg, None)
-            wide_const_regs.discard(array_reg)
+            wide_consts.pop(array_reg, None)
             if array_type == "[Z" and size is not None and size > 0:
                 inline_arrays[array_reg] = [None] * size
             if array_reg == pending_reg:
@@ -817,7 +848,7 @@ def _scan_write_to_parcel(
             is_pending_as_constant = pending_is_tested and data_reg is not None and const_ints.get(data_reg) in (0, 1)
             entries_before = len(entries)
             after_loop_line: int | None = None
-            holds_any_constant = holds_constant or data_reg in wide_const_regs
+            constant = const_ints.get(data_reg) if data_reg in const_ints else wide_consts.get(data_reg)
             inline_elements = inline_arrays.pop(data_reg, None) if data_reg is not None else None
             if inline_elements is not None and method_name == "writeBooleanArray":
                 filled = [name for name in inline_elements if name is not None]
@@ -855,9 +886,36 @@ def _scan_write_to_parcel(
 
             if len(entries) > entries_before:
                 entry_lines.append(i)
+                # A null constant written earlier for this field stands in for this entry.
+                new_entry = entries[-1]
+                deferred = deferred_null_values.get(new_entry.name) if new_entry.name is not None else None
+                if deferred is not None and deferred[0] == new_entry.parcel_method and new_entry.writes != "presence":
+                    new_entry.null_value = deferred[1]
+                    unlisted[deferred[2]] = dataclasses.replace(unlisted[deferred[2]], reason="null_value")
+                    del deferred_null_values[new_entry.name]
             elif method_name.startswith("write"):
-                reason = "constant" if holds_any_constant else "unexplained"
+                reason = "unexplained" if constant is None else "constant"
+                if constant is not None and null_path_field is not None:
+                    # The constant is what this call writes when the field is null. It
+                    # belongs to the field's entry for the same call on the other branch.
+                    stood_in_for = next(
+                        (
+                            e
+                            for e in entries
+                            if e.name == null_path_field
+                            and e.parcel_method == method_name
+                            and e.writes != "presence"
+                            and e.null_value is None
+                        ),
+                        None,
+                    )
+                    if stood_in_for is not None:
+                        stood_in_for.null_value = constant
+                        reason = "null_value"
+                    else:
+                        deferred_null_values[null_path_field] = (method_name, constant, len(unlisted))
                 unlisted.append(UnlistedWrite(line_index=i, parcel_method=method_name, reason=reason))
+            null_path_field = None
             if after_loop_line is not None:
                 i = after_loop_line
 
@@ -992,7 +1050,7 @@ def _scan_write_to_parcel(
         if move:
             const_ints.pop(move.dest_reg, None)
             inline_arrays.pop(move.dest_reg, None)
-            wide_const_regs.discard(move.dest_reg)
+            wide_consts.pop(move.dest_reg, None)
             pending_is_tested = False
             if awaiting_move_result is not None:
                 pending = awaiting_move_result
@@ -1019,9 +1077,12 @@ def _scan_write_to_parcel(
             if result is not None:
                 const_ints.pop(result.dest_reg, None)
                 inline_arrays.pop(result.dest_reg, None)
-                wide_const_regs.discard(result.dest_reg)
+                wide_consts.pop(result.dest_reg, None)
                 if isinstance(result, SmaliConstInstruction) and result.variant == "wide":
-                    wide_const_regs.add(result.dest_reg)
+                    try:
+                        wide_consts[result.dest_reg] = int(result.value.rstrip("L"), 0)
+                    except ValueError:
+                        pass
                 if isinstance(result, SmaliConstInstruction) and result.variant is None:
                     try:
                         const_ints[result.dest_reg] = int(result.value, 0)

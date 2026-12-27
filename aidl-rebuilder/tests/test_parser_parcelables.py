@@ -317,7 +317,9 @@ def test_parse_write_to_parcel_array_length_before_array():
         ]
     )
     assert _parse_write_to_parcel(lines, {}) == [
-        ParcelableEntry(name="mData", name_source="field", type="byte[]", parcel_method="writeInt", writes="size"),
+        ParcelableEntry(
+            name="mData", name_source="field", type="byte[]", parcel_method="writeInt", writes="size", null_value=-1
+        ),
         ParcelableEntry(name="mData", name_source="field", type="byte[]", parcel_method="writeByteArray"),
     ]
 
@@ -553,6 +555,7 @@ def test_parse_write_to_parcel_map_written_entry_by_entry():
             type=_MAP_TYPE,
             parcel_method="writeInt",
             writes="size",
+            null_value=-1,
             per_entry=[
                 ParcelableEntryPart(writes="key", type="java.lang.Integer", parcel_method="writeInt"),
                 ParcelableEntryPart(writes="value", type="java.lang.String", parcel_method="writeString"),
@@ -597,7 +600,9 @@ def test_parse_write_to_parcel_map_with_key_written_directly():
 def test_parse_write_to_parcel_collection_size_without_loop():
     lines = _write_to_parcel([*_MAP_HEAD, *_MAP_TAIL])
     assert _parse_write_to_parcel(lines, _MAP_GENERICS) == [
-        ParcelableEntry(name="mParams", name_source="field", type=_MAP_TYPE, parcel_method="writeInt", writes="size"),
+        ParcelableEntry(
+            name="mParams", name_source="field", type=_MAP_TYPE, parcel_method="writeInt", writes="size", null_value=-1
+        ),
         _COUNT_ENTRY,
     ]
 
@@ -625,7 +630,9 @@ def test_parse_write_to_parcel_map_loop_of_other_shape_has_no_per_entry():
         ]
     )
     assert _parse_write_to_parcel(lines, _MAP_GENERICS) == [
-        ParcelableEntry(name="mParams", name_source="field", type=_MAP_TYPE, parcel_method="writeInt", writes="size"),
+        ParcelableEntry(
+            name="mParams", name_source="field", type=_MAP_TYPE, parcel_method="writeInt", writes="size", null_value=-1
+        ),
         _COUNT_ENTRY,
     ]
 
@@ -1026,3 +1033,97 @@ def test_scan_write_to_parcel_reports_unexplained_write():
     entries, unlisted = _scan_write_to_parcel(lines, {})
     assert entries == [_COUNT_ENTRY]
     assert unlisted == [UnlistedWrite(line_index=3, parcel_method="writeInt", reason="unexplained")]
+
+
+def test_parse_write_to_parcel_null_constant_in_later_block_sets_null_value():
+    lines = _write_to_parcel(
+        [
+            "iget-object v0, p0, Lcom/example/Foo;->mDate:Ljava/util/Date;",
+            "if-eqz v0, :cond_a9",
+            "invoke-virtual {v0}, Ljava/util/Date;->getTime()J",
+            "move-result-wide v4",
+            "invoke-virtual {p1, v4, v5}, Landroid/os/Parcel;->writeLong(J)V",
+            ":goto_5b",
+            "iget v4, p0, Lcom/example/Foo;->mCount:I",
+            "invoke-virtual {p1, v4}, Landroid/os/Parcel;->writeInt(I)V",
+            "return-void",
+            ":cond_a9",
+            "const-wide/16 v4, -0x1",
+            "invoke-virtual {p1, v4, v5}, Landroid/os/Parcel;->writeLong(J)V",
+            "goto :goto_5b",
+        ]
+    )
+    entries, unlisted = _scan_write_to_parcel(lines, {})
+    assert entries == [
+        ParcelableEntry(
+            name="mDate", name_source="field", type="java.util.Date", parcel_method="writeLong", null_value=-1
+        ),
+        _COUNT_ENTRY,
+    ]
+    assert unlisted == [UnlistedWrite(line_index=12, parcel_method="writeLong", reason="null_value")]
+
+
+def test_parse_write_to_parcel_null_constant_before_entry_sets_null_value():
+    lines = _write_to_parcel(
+        [
+            "iget-object v1, p0, Lcom/example/Foo;->mData:[B",
+            "if-nez v1, :cond_1d",
+            "const/4 v1, -0x1",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            ":goto_17",
+            "return-void",
+            ":cond_1d",
+            "iget-object v1, p0, Lcom/example/Foo;->mData:[B",
+            "array-length v1, v1",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            "iget-object v1, p0, Lcom/example/Foo;->mData:[B",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeByteArray([B)V",
+            "goto :goto_17",
+        ]
+    )
+    entries, unlisted = _scan_write_to_parcel(lines, {})
+    assert entries == [
+        ParcelableEntry(
+            name="mData", name_source="field", type="byte[]", parcel_method="writeInt", writes="size", null_value=-1
+        ),
+        ParcelableEntry(name="mData", name_source="field", type="byte[]", parcel_method="writeByteArray"),
+    ]
+    assert unlisted == [UnlistedWrite(line_index=4, parcel_method="writeInt", reason="null_value")]
+
+
+def test_parse_write_to_parcel_presence_flag_zero_is_not_a_null_value():
+    lines = _write_to_parcel(
+        [
+            "const/4 v1, 0x0",
+            "iget-object v0, p0, Lcom/example/Foo;->mName:Ljava/lang/String;",
+            "if-eqz v0, :cond_19",
+            "const/4 v0, 0x1",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeInt(I)V",
+            "iget-object v0, p0, Lcom/example/Foo;->mName:Ljava/lang/String;",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V",
+            ":goto_13",
+            "return-void",
+            ":cond_19",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            "goto :goto_13",
+        ]
+    )
+    entries, unlisted = _scan_write_to_parcel(lines, {})
+    assert [entry.null_value for entry in entries] == [None, None]
+    assert unlisted == [UnlistedWrite(line_index=11, parcel_method="writeInt", reason="constant")]
+
+
+def test_parse_write_to_parcel_null_constant_with_no_matching_entry_stays_constant():
+    lines = _write_to_parcel(
+        [
+            "iget-object v1, p0, Lcom/example/Foo;->mData:[B",
+            "if-nez v1, :cond_9",
+            "const/4 v1, -0x1",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            ":cond_9",
+            "return-void",
+        ]
+    )
+    entries, unlisted = _scan_write_to_parcel(lines, {})
+    assert entries == []
+    assert unlisted == [UnlistedWrite(line_index=4, parcel_method="writeInt", reason="constant")]

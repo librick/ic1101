@@ -74,3 +74,21 @@ def test_write_size_entry_lists_per_entry_writes():
             ],
         },
     ]
+
+
+def test_write_entry_with_null_value():
+    entries = [
+        ParcelableEntry(
+            name="mData", name_source="field", type="byte[]", parcel_method="writeInt", writes="size", null_value=-1
+        )
+    ]
+    assert _write(entries) == [
+        {
+            "name": "mData",
+            "name_source": "field",
+            "type": "byte[]",
+            "parcel_method": "writeInt",
+            "writes": "size",
+            "null_value": -1,
+        },
+    ]

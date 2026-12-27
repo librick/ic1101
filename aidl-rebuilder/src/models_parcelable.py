@@ -47,6 +47,10 @@ class ParcelableEntry:
     the value in Java serialization form (ObjectOutputStream). None when the
     value itself is written."""
 
+    null_value: int | None = None
+    """The constant written by this call in place of the value when the field is
+    null. Nothing else is written for the field in that case."""
+
     per_entry: list[ParcelableEntryPart] | None = None
     """For a 'size' entry followed by a loop over the collection, the writes
     made for each element, in order."""

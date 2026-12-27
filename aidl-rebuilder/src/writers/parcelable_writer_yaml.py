@@ -45,6 +45,8 @@ class ParcelableWriterYaml(ParcelableWriter):
             result["elements"] = entry.elements
         if entry.writes is not None:
             result["writes"] = entry.writes
+        if entry.null_value is not None:
+            result["null_value"] = entry.null_value
         if entry.per_entry is not None:
             result["per_entry"] = [
                 {"writes": part.writes, "type": part.type, "parcel_method": part.parcel_method}
