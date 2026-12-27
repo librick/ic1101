@@ -36,3 +36,14 @@ def find_line(lines: list[str], pattern: re.Pattern) -> int | None:
         if pattern.match(line.strip()):
             return i
     return None
+
+
+class DuplicateKeyError(Exception):
+    pass
+
+
+def add_unique[K, V](mapping: dict[K, V], key: K, value: V) -> None:
+    """Add key to mapping, raising DuplicateKeyError if it is already there."""
+    if key in mapping:
+        raise DuplicateKeyError(f"duplicate key: {key}")
+    mapping[key] = value

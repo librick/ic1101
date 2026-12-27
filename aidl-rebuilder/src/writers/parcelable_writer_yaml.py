@@ -3,26 +3,31 @@ from typing import IO
 import yaml
 
 from models_parcelable import Parcelable, ParcelableEntry
-from utils import path_relative_to_root
+from utils import add_unique, path_relative_to_root
 from writers.parcelable_writer import ParcelableWriter
 
 
 class ParcelableWriterYaml(ParcelableWriter):
-    """Writes a list of Parcelables to a YAML stream."""
+    """Writes Parcelables to a YAML stream.
+
+    The document is a mapping from each Parcelable's fully qualified name to its
+    definition.
+    """
 
     def __init__(self, stream: IO[str]):
         self._stream = stream
 
     def write(self, parcelables: list[Parcelable], smali_dirs: list[str]) -> None:
-        output = []
+        output: dict[str, dict] = {}
         for p in parcelables:
             rel_path = path_relative_to_root(p.source_file, smali_dirs) if p.source_file else None
-            output.append(
+            add_unique(
+                output,
+                f"{p.package}.{p.class_name}" if p.package else p.class_name,
                 {
-                    "name": f"{p.package}.{p.class_name}" if p.package else p.class_name,
                     "source_file": rel_path,
                     "serialization": [self._entry_to_dict(e) for e in p.serialization],
-                }
+                },
             )
         yaml.dump(
             output,

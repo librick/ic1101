@@ -1,8 +1,10 @@
 import io
 
+import pytest
 import yaml
 
 from models_parcelable import Parcelable, ParcelableEntry, ParcelableEntryPart
+from utils import DuplicateKeyError
 from writers.parcelable_writer_yaml import ParcelableWriterYaml
 
 
@@ -16,7 +18,7 @@ def _write(entries: list[ParcelableEntry]) -> list[dict]:
     )
     stream = io.StringIO()
     ParcelableWriterYaml(stream).write([parcelable], ["/smali/root"])
-    return yaml.safe_load(stream.getvalue())[0]["serialization"]
+    return yaml.safe_load(stream.getvalue())["com.example.Foo"]["serialization"]
 
 
 def test_write_plain_entry_has_no_elements_key():
@@ -125,10 +127,27 @@ def test_write_parcelable_is_identified_by_its_fully_qualified_name():
     )
     stream = io.StringIO()
     ParcelableWriterYaml(stream).write([parcelable], ["/smali/root"])
-    assert yaml.safe_load(stream.getvalue()) == [
-        {
-            "name": "com.example.Outer$Inner",
+    assert yaml.safe_load(stream.getvalue()) == {
+        "com.example.Outer$Inner": {
             "source_file": "root/com/example/Outer$Inner.smali",
             "serialization": [],
         }
-    ]
+    }
+
+
+def test_write_parcelables_with_the_same_name_is_an_error():
+    parcelable = Parcelable(
+        class_name="Foo",
+        package="com.example",
+        full_jvm_class="com/example/Foo",
+        serialization=[],
+        source_file="/smali/root/com/example/Foo.smali",
+    )
+    with pytest.raises(DuplicateKeyError):
+        ParcelableWriterYaml(io.StringIO()).write([parcelable, parcelable], ["/smali/root"])
+
+
+def test_write_no_parcelables_is_an_empty_mapping():
+    stream = io.StringIO()
+    ParcelableWriterYaml(stream).write([], ["/smali/root"])
+    assert yaml.safe_load(stream.getvalue()) == {}
