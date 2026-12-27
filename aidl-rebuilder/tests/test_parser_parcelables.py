@@ -40,6 +40,13 @@ def test_parse_write_to_parcel_object_field_writes_itself():
     )
     assert _parse_write_to_parcel(lines, {}) == [
         ParcelableEntry(
+            name="mName",
+            name_source="field",
+            type="android.content.ComponentName",
+            parcel_method="writeInt",
+            writes="presence",
+        ),
+        ParcelableEntry(
             name="mName", name_source="field", type="android.content.ComponentName", parcel_method="writeToParcel"
         ),
         ParcelableEntry(name="mCode", name_source="field", type="int", parcel_method="writeInt"),
@@ -187,18 +194,148 @@ def test_parse_write_to_parcel_tested_boolean_skips_non_constant_write():
     assert _parse_write_to_parcel(lines, {}) == []
 
 
-def test_parse_write_to_parcel_object_null_check_is_not_an_entry():
+def test_parse_write_to_parcel_presence_flag_from_constant_register():
     lines = _write_to_parcel(
         [
             "const/4 v1, 0x1",
+            "const/4 v2, 0x0",
             "iget-object v0, p0, Lcom/example/Foo;->mChild:Lcom/example/Bar;",
+            "if-eqz v0, :cond_34",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            "iget-object v0, p0, Lcom/example/Foo;->mChild:Lcom/example/Bar;",
+            "invoke-virtual {v0, p1, v2}, Lcom/example/Bar;->writeToParcel(Landroid/os/Parcel;I)V",
+            ":goto_e",
+            "return-void",
+            ":cond_34",
+            "invoke-virtual {p1, v2}, Landroid/os/Parcel;->writeInt(I)V",
+            "goto :goto_e",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(
+            name="mChild", name_source="field", type="com.example.Bar", parcel_method="writeInt", writes="presence"
+        ),
+        ParcelableEntry(name="mChild", name_source="field", type="com.example.Bar", parcel_method="writeToParcel"),
+    ]
+
+
+def test_parse_write_to_parcel_presence_flag_from_constant_in_field_register():
+    lines = _write_to_parcel(
+        [
+            "const/4 v1, 0x0",
+            "iget-object v0, p0, Lcom/example/Foo;->mName:Ljava/lang/String;",
+            "if-eqz v0, :cond_19",
+            "const/4 v0, 0x1",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeInt(I)V",
+            "iget-object v0, p0, Lcom/example/Foo;->mName:Ljava/lang/String;",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V",
+            ":goto_13",
+            "return-void",
+            ":cond_19",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            "goto :goto_13",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(
+            name="mName", name_source="field", type="java.lang.String", parcel_method="writeInt", writes="presence"
+        ),
+        ParcelableEntry(name="mName", name_source="field", type="java.lang.String", parcel_method="writeString"),
+    ]
+
+
+def test_parse_write_to_parcel_presence_flag_when_null_branch_comes_first():
+    lines = _write_to_parcel(
+        [
+            "const/4 v1, 0x1",
+            "const/4 v2, 0x0",
+            "iget-object v0, p0, Lcom/example/Foo;->mChild:Lcom/example/Bar;",
+            "if-nez v0, :cond_c",
+            "invoke-virtual {p1, v2}, Landroid/os/Parcel;->writeInt(I)V",
+            ":goto_b",
+            "return-void",
+            ":cond_c",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            "iget-object v0, p0, Lcom/example/Foo;->mChild:Lcom/example/Bar;",
+            "invoke-virtual {v0, p1, v2}, Lcom/example/Bar;->writeToParcel(Landroid/os/Parcel;I)V",
+            "goto :goto_b",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(
+            name="mChild", name_source="field", type="com.example.Bar", parcel_method="writeInt", writes="presence"
+        ),
+        ParcelableEntry(name="mChild", name_source="field", type="com.example.Bar", parcel_method="writeToParcel"),
+    ]
+
+
+def test_parse_write_to_parcel_null_tested_value_written_itself_is_a_plain_entry():
+    lines = _write_to_parcel(
+        [
+            "iget-object v0, p0, Lcom/example/Foo;->mName:Ljava/lang/String;",
             "if-eqz v0, :cond_9",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V",
+            ":cond_9",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(name="mName", name_source="field", type="java.lang.String", parcel_method="writeString"),
+    ]
+
+
+def test_parse_write_to_parcel_null_tested_value_with_other_constant_is_not_an_entry():
+    lines = _write_to_parcel(
+        [
+            "iget-object v1, p0, Lcom/example/Foo;->mData:[B",
+            "if-nez v1, :cond_9",
+            "const/4 v1, -0x1",
             "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
             ":cond_9",
             "return-void",
         ]
     )
     assert _parse_write_to_parcel(lines, {}) == []
+
+
+def test_parse_write_to_parcel_array_length_before_array():
+    lines = _write_to_parcel(
+        [
+            "iget-object v1, p0, Lcom/example/Foo;->mData:[B",
+            "if-nez v1, :cond_18",
+            "const/4 v1, -0x1",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            ":goto_12",
+            "return-void",
+            ":cond_18",
+            "iget-object v1, p0, Lcom/example/Foo;->mData:[B",
+            "array-length v1, v1",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            "iget-object v1, p0, Lcom/example/Foo;->mData:[B",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeByteArray([B)V",
+            "goto :goto_12",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(name="mData", name_source="field", type="byte[]", parcel_method="writeInt", writes="size"),
+        ParcelableEntry(name="mData", name_source="field", type="byte[]", parcel_method="writeByteArray"),
+    ]
+
+
+def test_parse_write_to_parcel_array_length_into_other_register():
+    lines = _write_to_parcel(
+        [
+            "iget-object v1, p0, Lcom/example/Foo;->mItems:[Lcom/example/Item;",
+            "array-length v0, v1",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeInt(I)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(
+            name="mItems", name_source="field", type="com.example.Item[]", parcel_method="writeInt", writes="size"
+        ),
+    ]
 
 
 def test_parse_write_to_parcel_guard_boolean_yields_only_guarded_field():

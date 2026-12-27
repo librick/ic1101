@@ -12,7 +12,7 @@ import re
 
 from utils import read_file_lines
 from models_parcelable import Parcelable, ParcelableEntry, ParcelableEntryPart
-from parser_jvm_types import parse_jvm_type_erased, parse_jvm_type_generic
+from parser_jvm_types import PRIMITIVES, parse_jvm_type_erased, parse_jvm_type_generic
 from utils import find_line
 from parser_smali import (
     SmaliConstInstruction,
@@ -100,6 +100,9 @@ _APUT_BOOLEAN_RE = re.compile(r"^aput-boolean\s+(\w+),\s*(\w+),\s*(\w+)")
 #   (2) JVM type descriptor.
 # Example: `check-cast v2, Ljava/lang/Integer;`
 _CHECK_CAST_RE = re.compile(r"^check-cast\s+(\w+),\s*(\S+)")
+
+# Java names of the primitive types, which can never be null.
+_PRIMITIVE_TYPES = frozenset(PRIMITIVES.values())
 
 # Matchers whose dest_reg should invalidate pending register tracking.
 _CLOBBER_MATCHERS = [match_array_length, match_const]
@@ -393,11 +396,27 @@ def _parse_write_to_parcel(
         # for each key: p1.writeInt(key); p1.writeString(v3.get(key))
         (see _match_map_entry_loop)
 
+    8. presence flag before a nullable value (one entry with `writes: presence`,
+       followed by the value's own entry):
+        # v0 = this.mName
+        iget-object v0, p0, Lcom/example/MyClass;->mName:Landroid/content/ComponentName;
+        # the branch target writes 0
+        if-eqz v0, :cond_19
+        # p1.writeInt(1)
+        const/4 v0, 0x1
+        invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeInt(I)V
+
+    9. array length before the array (one entry with `writes: size`, followed
+       by the array's own entry):
+        # v1 = this.mData
+        iget-object v1, p0, Lcom/example/MyClass;->mData:[B
+        # p1.writeInt(v1.length)
+        array-length v1, v1
+        invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V
+
     Register tracking rejects false matches from intermediate transformations
     like getDate().getTime() -> writeLong (the move-result from getTime()
-    overwrites the pending register, invalidating the getter's field info)
-    or array-length -> writeInt (the array-length result lands in a different
-    register than the getter's result).
+    overwrites the pending register, invalidating the getter's field info).
 
     Entries are returned in serialization order.
     """
@@ -479,11 +498,29 @@ def _parse_write_to_parcel(
             i += 1
             continue
 
-        # Conditional branch on the pending boolean: the field is being
-        # converted to 0/1, so the write may use a constant's register.
+        # Conditional branch on the pending value. A boolean is being converted
+        # to 0/1 and a nullable value is being checked for null; either way the
+        # next write may use a constant's register.
         zero_test = _IF_ZERO_TEST_RE.match(stripped)
-        if zero_test and pending_is_boolean and zero_test.group(1) == pending_reg:
+        if (
+            zero_test
+            and pending is not None
+            and zero_test.group(1) == pending_reg
+            and (pending_is_boolean or pending[1] not in _PRIMITIVE_TYPES)
+        ):
             pending_is_tested = True
+            i += 1
+            continue
+
+        # array-length of the pending array: its length is now the pending value.
+        array_length = match_array_length(stripped)
+        if array_length is not None and pending is not None and array_length.source_reg == pending_reg:
+            size_receiver = array_length.source_reg
+            pending_reg = array_length.dest_reg
+            pending_is_boolean = False
+            pending_is_tested = False
+            const_ints.pop(array_length.dest_reg, None)
+            inline_arrays.pop(array_length.dest_reg, None)
             i += 1
             continue
 
@@ -538,7 +575,10 @@ def _parse_write_to_parcel(
             method_name = write_match.group(2)
             data_reg = regs[1] if len(regs) >= 2 else None
 
-            is_pending_value = data_reg == pending_reg
+            # A constant in the written register is the field's value only for a
+            # boolean, where it is the 0/1 the field was converted to.
+            holds_constant = data_reg is not None and data_reg in const_ints
+            is_pending_value = data_reg == pending_reg and (pending_is_boolean or not holds_constant)
             is_pending_as_constant = pending_is_tested and data_reg is not None and const_ints.get(data_reg) in (0, 1)
             inline_elements = inline_arrays.pop(data_reg, None) if data_reg is not None else None
             if inline_elements is not None and method_name == "writeBooleanArray":
@@ -561,7 +601,9 @@ def _parse_write_to_parcel(
                     parcel_method=method_name,
                 )
                 entries.append(entry)
-                if size_receiver is not None and is_pending_value:
+                if is_pending_as_constant and not pending_is_boolean:
+                    entry.writes = "presence"
+                elif size_receiver is not None and is_pending_value:
                     entry.writes = "size"
                     loop = _match_map_entry_loop(lines, i + 1, size_receiver)
                     if loop is not None:
@@ -644,9 +686,10 @@ def _parse_write_to_parcel(
             continue
 
         # Instructions that clobber a register: invalidate pending if they
-        # overwrite the register we're tracking. Exception: iget-boolean
+        # overwrite the register we're tracking. Exceptions: iget-boolean
         # followed by const/4 is the standard boolean-to-int conversion
-        # pattern (writeInt(val ? 1 : 0)), so we preserve pending.
+        # pattern (writeInt(val ? 1 : 0)), and a null-tested value followed by
+        # const/4 is its presence flag, so we preserve pending.
         for matcher in _CLOBBER_MATCHERS:
             result = matcher(stripped)
             if result is not None:
@@ -658,7 +701,7 @@ def _parse_write_to_parcel(
                     except ValueError:
                         pass
                 if pending_reg is not None and result.dest_reg == pending_reg:
-                    if not pending_is_boolean:
+                    if not (pending_is_boolean or pending_is_tested):
                         pending = None
                         pending_reg = None
                 break

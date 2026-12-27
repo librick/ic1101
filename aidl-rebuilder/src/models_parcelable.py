@@ -41,7 +41,8 @@ class ParcelableEntry:
 
     writes: str | None = None
     """What this write carries when it is not the value itself: 'size' when the
-    collection's element count is written. None when the value itself is written."""
+    array's or collection's element count is written, 'presence' when a 1/0 flag
+    says whether the value follows. None when the value itself is written."""
 
     per_entry: list[ParcelableEntryPart] | None = None
     """For a 'size' entry followed by a loop over the collection, the writes
