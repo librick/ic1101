@@ -1,9 +1,16 @@
 from pathlib import Path
 
-from models_aidl import Arg, Method
+from models_aidl import Arg, Constant, Method
 import pytest
 
-from parser_interfaces import ProxyClassError, ProxyClassMetadata, _parse_proxy_class_metadata, _parse_proxy_file
+from parser_interfaces import (
+    ProxyClassError,
+    ProxyClassMetadata,
+    StubPathError,
+    _parse_constants_from_interface_file,
+    _parse_proxy_class_metadata,
+    _parse_proxy_file,
+)
 
 _TRANSACT = [
     "iget-object v3, p0, Lcom/example/IFoo$Stub$Proxy;->mRemote:Landroid/os/IBinder;",
@@ -210,3 +217,80 @@ def test_parse_proxy_class_metadata_for_class_that_is_not_a_proxy(tmp_path: Path
     path = _write_proxy(tmp_path, "com/example/IFoo$Stub$Proxy.smali", ".class public Lcom/example/Other;")
     with pytest.raises(ProxyClassError):
         _parse_proxy_class_metadata(path)
+
+
+_STUB_LINES = [
+    ".class public abstract Lcom/example/IFoo$Stub;",
+    ".super Landroid/os/Binder;",
+    ".implements Lcom/example/IFoo;",
+    '.field private static final DESCRIPTOR:Ljava/lang/String; = "com.example.IFoo"',
+    ".field static final TRANSACTION_run:I = 0x1",
+]
+
+
+def _write_interface_and_stub(root: Path, interface_lines: list[str] | None) -> str:
+    """Write IFoo$Stub.smali, and IFoo.smali when its lines are given; return the stub path."""
+    package_dir = root / "com" / "example"
+    package_dir.mkdir(parents=True)
+    stub_path = package_dir / "IFoo$Stub.smali"
+    stub_path.write_text("\n".join(_STUB_LINES) + "\n")
+    if interface_lines is not None:
+        (package_dir / "IFoo.smali").write_text("\n".join(interface_lines) + "\n")
+    return str(stub_path)
+
+
+def test_parse_constants_from_interface_file(tmp_path: Path):
+    stub_path = _write_interface_and_stub(
+        tmp_path,
+        [
+            ".class public interface abstract Lcom/example/IFoo;",
+            ".super Ljava/lang/Object;",
+            ".implements Landroid/os/IInterface;",
+            ".field public static final MODE_FAST:I = 0x1",
+            '.field public static final NAME:Ljava/lang/String; = "foo"',
+            ".method public abstract run()V",
+            ".end method",
+        ],
+    )
+    assert _parse_constants_from_interface_file(stub_path) == [
+        Constant(name="MODE_FAST", type="int", value="0x1"),
+        Constant(name="NAME", type="java.lang.String", value='"foo"'),
+    ]
+
+
+def test_parse_constants_from_interface_file_without_constants(tmp_path: Path):
+    stub_path = _write_interface_and_stub(
+        tmp_path,
+        [
+            ".class public interface abstract Lcom/example/IFoo;",
+            ".super Ljava/lang/Object;",
+            ".method public abstract run()V",
+            ".end method",
+        ],
+    )
+    assert _parse_constants_from_interface_file(stub_path) == []
+
+
+def test_parse_constants_from_interface_file_keeps_constant_named_like_a_transaction(tmp_path: Path):
+    stub_path = _write_interface_and_stub(
+        tmp_path,
+        [
+            ".class public interface abstract Lcom/example/IFoo;",
+            ".super Ljava/lang/Object;",
+            ".field public static final TRANSACTION_TIMEOUT:I = 0x1388",
+        ],
+    )
+    assert _parse_constants_from_interface_file(stub_path) == [
+        Constant(name="TRANSACTION_TIMEOUT", type="int", value="0x1388"),
+    ]
+
+
+def test_parse_constants_from_interface_file_missing_interface_file(tmp_path: Path):
+    stub_path = _write_interface_and_stub(tmp_path, None)
+    with pytest.raises(OSError):
+        _parse_constants_from_interface_file(stub_path)
+
+
+def test_parse_constants_from_interface_file_rejects_path_that_is_not_a_stub(tmp_path: Path):
+    with pytest.raises(StubPathError):
+        _parse_constants_from_interface_file(str(tmp_path / "IFoo.smali"))

@@ -272,9 +272,27 @@ def _parse_descriptor_from_stub_file(stub_path: str) -> str:
     raise ValueError(f"could not extract descriptor from stub file: {stub_path} (no const-string found in <init>()V)")
 
 
-def _parse_constants_from_stub_file(stub_path: str) -> list[Constant]:
-    """Extract AIDL constants from a $Stub.smali file, excluding Binder internals."""
-    lines = read_file_lines(stub_path)
+# Suffix of the file name of the stub that the AIDL compiler nests in an interface.
+_STUB_FILE_SUFFIX = "$Stub.smali"
+
+
+class StubPathError(Exception):
+    pass
+
+
+def _parse_constants_from_interface_file(stub_path: str) -> list[Constant]:
+    """Extract the AIDL constants of the interface whose stub is at stub_path.
+
+    Constants are static final fields of the interface class itself, in the file
+    beside the stub: IFoo.smali for IFoo$Stub.smali. The stub holds only
+    DESCRIPTOR and the TRANSACTION_ codes.
+
+    Raises OSError if the interface file cannot be read.
+    """
+    if not stub_path.endswith(_STUB_FILE_SUFFIX):
+        raise StubPathError(f"stub file name does not end in {_STUB_FILE_SUFFIX}: {stub_path}")
+    interface_path = stub_path.removesuffix(_STUB_FILE_SUFFIX) + ".smali"
+    lines = read_file_lines(interface_path)
     return [
         Constant(
             name=f.field_name,
@@ -282,12 +300,7 @@ def _parse_constants_from_stub_file(stub_path: str) -> list[Constant]:
             value=f.value,
         )
         for f in (match_field(line) for line in lines)
-        if f is not None
-        and "static" in f.modifiers
-        and "final" in f.modifiers
-        and f.value is not None
-        and not f.field_name.startswith("TRANSACTION_")
-        and f.field_name != "DESCRIPTOR"
+        if f is not None and "static" in f.modifiers and "final" in f.modifiers and f.value is not None
     ]
 
 
@@ -465,7 +478,7 @@ def parse_interfaces(
     for proxy_path, stub_path in zip(proxy_paths, stub_paths):
         meta = _parse_proxy_class_metadata(proxy_path)
         descriptor, methods = _parse_proxy_and_stub_file(proxy_path, stub_path)
-        constants = _parse_constants_from_stub_file(stub_path)
+        constants = _parse_constants_from_interface_file(stub_path)
         interfaces.append(
             Interface(
                 interface_name=meta.interface_name,
