@@ -78,6 +78,22 @@ _PARCEL_WRITE_RE = re.compile(
 # Example: `if-nez v2, :cond_3`
 _IF_ZERO_TEST_RE = re.compile(r"^if-(?:eqz|nez)\s+(\w+),")
 
+# Matches a new-array instruction.
+# Captures:
+#   (1) destination register (receives the array),
+#   (2) size register,
+#   (3) JVM array type descriptor.
+# Example: `new-array v0, v1, [Z`
+_NEW_ARRAY_RE = re.compile(r"^new-array\s+(\w+),\s*(\w+),\s*(\S+)")
+
+# Matches an aput-boolean instruction.
+# Captures:
+#   (1) value register,
+#   (2) array register,
+#   (3) index register.
+# Example: `aput-boolean v2, v0, v1`
+_APUT_BOOLEAN_RE = re.compile(r"^aput-boolean\s+(\w+),\s*(\w+),\s*(\w+)")
+
 # Matchers whose dest_reg should invalidate pending register tracking.
 _CLOBBER_MATCHERS = [match_array_length, match_const]
 
@@ -182,6 +198,22 @@ def _parse_write_to_parcel(
         # v0.writeToParcel(p1, v2)
         invoke-virtual {v0, p1, v2}, Landroid/content/ComponentName;->writeToParcel(Landroid/os/Parcel;I)V
 
+    6. booleans packed into an array created in the method (one entry, with
+       the fields listed in `elements` in index order):
+        # v0 = new boolean[2]
+        const/4 v1, 0x2
+        new-array v0, v1, [Z
+        # v0[0] = this.mFirst
+        const/4 v1, 0x0
+        iget-boolean v2, p0, Lcom/example/MyClass;->mFirst:Z
+        aput-boolean v2, v0, v1
+        # v0[1] = this.mSecond
+        const/4 v1, 0x1
+        iget-boolean v2, p0, Lcom/example/MyClass;->mSecond:Z
+        aput-boolean v2, v0, v1
+        # p1.writeBooleanArray(v0)
+        invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeBooleanArray([Z)V
+
     Register tracking rejects false matches from intermediate transformations
     like getDate().getTime() -> writeLong (the move-result from getTime()
     overwrites the pending register, invalidating the getter's field info)
@@ -209,8 +241,11 @@ def _parse_write_to_parcel(
     # True once a conditional branch has tested the pending boolean's register.
     pending_is_tested: bool = False
     awaiting_move_result: tuple[str, str, str] | None = None  # from getter or chained call
-    # Registers currently holding the int constant 0 or 1.
-    zero_one_regs: set[str] = set()
+    # Registers currently holding a known int constant, and its value.
+    const_ints: dict[str, int] = {}
+    # boolean[] arrays created in this method, by register: the field stored at
+    # each index so far. An array is dropped once it can no longer be accounted for.
+    inline_arrays: dict[str, list[str | None]] = {}
 
     while i < len(lines):
         stripped = lines[i].strip()
@@ -237,7 +272,8 @@ def _parse_write_to_parcel(
             pending_is_boolean = iget.variant == "boolean"
             pending_is_tested = False
             awaiting_move_result = None
-            zero_one_regs.discard(iget.dest_reg)
+            const_ints.pop(iget.dest_reg, None)
+            inline_arrays.pop(iget.dest_reg, None)
             i += 1
             continue
 
@@ -268,8 +304,49 @@ def _parse_write_to_parcel(
             i += 1
             continue
 
+        # new-array of booleans with a known size: start tracking its elements.
+        new_array = _NEW_ARRAY_RE.match(stripped)
+        if new_array:
+            array_reg, size_reg, array_type = new_array.groups()
+            size = const_ints.get(size_reg)
+            const_ints.pop(array_reg, None)
+            inline_arrays.pop(array_reg, None)
+            if array_type == "[Z" and size is not None and size > 0:
+                inline_arrays[array_reg] = [None] * size
+            if array_reg == pending_reg:
+                pending = None
+                pending_reg = None
+                pending_is_boolean = False
+                pending_is_tested = False
+            i += 1
+            continue
+
+        # aput-boolean into a tracked array: record the pending boolean field at
+        # that index. Any other store means the array's contents are not known.
+        aput = _APUT_BOOLEAN_RE.match(stripped)
+        if aput:
+            value_reg, array_reg, index_reg = aput.groups()
+            elements = inline_arrays.get(array_reg)
+            if elements is not None:
+                index = const_ints.get(index_reg)
+                is_pending_field = (
+                    pending is not None and pending_is_boolean and pending[2] == "field" and value_reg == pending_reg
+                )
+                if pending is not None and is_pending_field and index is not None and 0 <= index < len(elements):
+                    elements[index] = pending[0]
+                else:
+                    del inline_arrays[array_reg]
+            if value_reg == pending_reg:
+                pending = None
+                pending_reg = None
+                pending_is_boolean = False
+                pending_is_tested = False
+            i += 1
+            continue
+
         # Parcel.writeXxx - consumes the pending entry if the written register
         # is the pending one, or holds 0/1 after the pending boolean was tested.
+        # A tracked array whose every index is filled yields one entry.
         # Checked before move-result and chained calls so that a direct
         # iget -> writeXxx pair is consumed immediately.
         write_match = _PARCEL_WRITE_RE.match(stripped)
@@ -279,8 +356,21 @@ def _parse_write_to_parcel(
             data_reg = regs[1] if len(regs) >= 2 else None
 
             is_pending_value = data_reg == pending_reg
-            is_pending_as_constant = pending_is_tested and data_reg in zero_one_regs
-            if pending is not None and pending_reg is not None and (is_pending_value or is_pending_as_constant):
+            is_pending_as_constant = pending_is_tested and data_reg is not None and const_ints.get(data_reg) in (0, 1)
+            inline_elements = inline_arrays.pop(data_reg, None) if data_reg is not None else None
+            if inline_elements is not None and method_name == "writeBooleanArray":
+                filled = [name for name in inline_elements if name is not None]
+                if len(filled) == len(inline_elements):
+                    entries.append(
+                        ParcelableEntry(
+                            name=None,
+                            name_source="inline_array",
+                            type="boolean[]",
+                            parcel_method=method_name,
+                            elements=filled,
+                        )
+                    )
+            elif pending is not None and pending_reg is not None and (is_pending_value or is_pending_as_constant):
                 entries.append(
                     ParcelableEntry(
                         name=pending[0],
@@ -341,7 +431,8 @@ def _parse_write_to_parcel(
         # move-result: stores the return value of a previous invoke
         move = match_move_result(stripped)
         if move:
-            zero_one_regs.discard(move.dest_reg)
+            const_ints.pop(move.dest_reg, None)
+            inline_arrays.pop(move.dest_reg, None)
             pending_is_tested = False
             if awaiting_move_result is not None:
                 pending = awaiting_move_result
@@ -361,14 +452,13 @@ def _parse_write_to_parcel(
         for matcher in _CLOBBER_MATCHERS:
             result = matcher(stripped)
             if result is not None:
-                if (
-                    isinstance(result, SmaliConstInstruction)
-                    and result.variant is None
-                    and result.value in ("0x0", "0x1")
-                ):
-                    zero_one_regs.add(result.dest_reg)
-                else:
-                    zero_one_regs.discard(result.dest_reg)
+                const_ints.pop(result.dest_reg, None)
+                inline_arrays.pop(result.dest_reg, None)
+                if isinstance(result, SmaliConstInstruction) and result.variant is None:
+                    try:
+                        const_ints[result.dest_reg] = int(result.value, 0)
+                    except ValueError:
+                        pass
                 if pending_reg is not None and result.dest_reg == pending_reg:
                     if not pending_is_boolean:
                         pending = None

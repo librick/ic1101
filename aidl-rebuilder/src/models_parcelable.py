@@ -5,13 +5,15 @@ from dataclasses import dataclass, field
 class ParcelableEntry:
     """A single entry in a Parcelable's writeToParcel serialization sequence."""
 
-    name: str
+    name: str | None
     """Name associated with this entry. May be a field name (from iget) or
-    a property name inferred from a getter (from getXxx)."""
+    a property name inferred from a getter (from getXxx). None for an array
+    created inside writeToParcel, which has no name of its own."""
 
     name_source: str
     """How the name was determined: 'field' (from iget, reliable) or 
-    'getter' (inferred from method name, best-guess)."""
+    'getter' (inferred from method name, best-guess), or 'inline_array'
+    (an array created inside writeToParcel and filled from fields)."""
 
     type: str
     """Java type name (e.g. 'String', 'int', 'ArrayList<Foo>')."""
@@ -19,6 +21,9 @@ class ParcelableEntry:
     parcel_method: str
     """The Parcel.writeXxx method used to serialize this entry (e.g. 'writeString', 'writeInt'),
     or 'writeToParcel' when the value's own writeToParcel is called with the Parcel."""
+
+    elements: list[str] | None = None
+    """For an 'inline_array' entry, the field stored at each array index, in index order."""
 
 
 @dataclass

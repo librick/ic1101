@@ -2,7 +2,7 @@ from typing import IO
 
 import yaml
 
-from models_parcelable import Parcelable
+from models_parcelable import Parcelable, ParcelableEntry
 from utils import path_relative_to_root
 from writers.parcelable_writer import ParcelableWriter
 
@@ -23,15 +23,7 @@ class ParcelableWriterYaml(ParcelableWriter):
                     "package": p.package,
                     "full_jvm_class": p.full_jvm_class,
                     "source_file": rel_path,
-                    "serialization": [
-                        {
-                            "name": e.name,
-                            "name_source": e.name_source,
-                            "type": e.type,
-                            "parcel_method": e.parcel_method,
-                        }
-                        for e in p.serialization
-                    ],
+                    "serialization": [self._entry_to_dict(e) for e in p.serialization],
                 }
             )
         yaml.dump(
@@ -41,3 +33,14 @@ class ParcelableWriterYaml(ParcelableWriter):
             sort_keys=False,
             allow_unicode=True,
         )
+
+    def _entry_to_dict(self, entry: ParcelableEntry) -> dict:
+        result: dict = {
+            "name": entry.name,
+            "name_source": entry.name_source,
+            "type": entry.type,
+            "parcel_method": entry.parcel_method,
+        }
+        if entry.elements is not None:
+            result["elements"] = entry.elements
+        return result

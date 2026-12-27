@@ -216,3 +216,143 @@ def test_parse_write_to_parcel_guard_boolean_yields_only_guarded_field():
     assert _parse_write_to_parcel(lines, {}) == [
         ParcelableEntry(name="mCount", name_source="field", type="int", parcel_method="writeInt"),
     ]
+
+
+def test_parse_write_to_parcel_inline_boolean_array():
+    lines = _write_to_parcel(
+        [
+            "iget v1, p0, Lcom/example/Foo;->mLayerType:I",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            "const/4 v1, 0x2",
+            "new-array v0, v1, [Z",
+            "const/4 v1, 0x0",
+            "iget-boolean v2, p0, Lcom/example/Foo;->mFullScreenFlag:Z",
+            "aput-boolean v2, v0, v1",
+            "const/4 v1, 0x1",
+            "iget-boolean v2, p0, Lcom/example/Foo;->mTransparentFlag:Z",
+            "aput-boolean v2, v0, v1",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeBooleanArray([Z)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(name="mLayerType", name_source="field", type="int", parcel_method="writeInt"),
+        ParcelableEntry(
+            name=None,
+            name_source="inline_array",
+            type="boolean[]",
+            parcel_method="writeBooleanArray",
+            elements=["mFullScreenFlag", "mTransparentFlag"],
+        ),
+    ]
+
+
+def test_parse_write_to_parcel_inline_boolean_array_size_register_reused_for_array():
+    lines = _write_to_parcel(
+        [
+            "const/4 v0, 0x2",
+            "new-array v0, v0, [Z",
+            "const/4 v1, 0x0",
+            "iget-boolean v2, p0, Lcom/example/Foo;->mFirst:Z",
+            "aput-boolean v2, v0, v1",
+            "const/4 v1, 0x1",
+            "iget-boolean v2, p0, Lcom/example/Foo;->mSecond:Z",
+            "aput-boolean v2, v0, v1",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeBooleanArray([Z)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(
+            name=None,
+            name_source="inline_array",
+            type="boolean[]",
+            parcel_method="writeBooleanArray",
+            elements=["mFirst", "mSecond"],
+        ),
+    ]
+
+
+def test_parse_write_to_parcel_inline_boolean_array_written_after_other_fields():
+    lines = _write_to_parcel(
+        [
+            "const/4 v1, 0x1",
+            "new-array v0, v1, [Z",
+            "const/4 v1, 0x0",
+            "iget-boolean v2, p0, Lcom/example/Foo;->mNotify:Z",
+            "aput-boolean v2, v0, v1",
+            "iget v1, p0, Lcom/example/Foo;->mTiming:I",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeBooleanArray([Z)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(name="mTiming", name_source="field", type="int", parcel_method="writeInt"),
+        ParcelableEntry(
+            name=None,
+            name_source="inline_array",
+            type="boolean[]",
+            parcel_method="writeBooleanArray",
+            elements=["mNotify"],
+        ),
+    ]
+
+
+def test_parse_write_to_parcel_boolean_array_field_is_a_plain_entry():
+    lines = _write_to_parcel(
+        [
+            "iget-object v0, p0, Lcom/example/Foo;->mLocation:[Z",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeBooleanArray([Z)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(name="mLocation", name_source="field", type="boolean[]", parcel_method="writeBooleanArray"),
+    ]
+
+
+def test_parse_write_to_parcel_inline_boolean_array_with_unfilled_index_is_not_an_entry():
+    lines = _write_to_parcel(
+        [
+            "const/4 v1, 0x2",
+            "new-array v0, v1, [Z",
+            "const/4 v1, 0x0",
+            "iget-boolean v2, p0, Lcom/example/Foo;->mFirst:Z",
+            "aput-boolean v2, v0, v1",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeBooleanArray([Z)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == []
+
+
+def test_parse_write_to_parcel_inline_boolean_array_with_non_field_element_is_not_an_entry():
+    lines = _write_to_parcel(
+        [
+            "const/4 v1, 0x2",
+            "new-array v0, v1, [Z",
+            "const/4 v1, 0x0",
+            "iget-boolean v2, p0, Lcom/example/Foo;->mFirst:Z",
+            "aput-boolean v2, v0, v1",
+            "const/4 v1, 0x1",
+            "aput-boolean v3, v0, v1",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeBooleanArray([Z)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == []
+
+
+def test_parse_write_to_parcel_inline_boolean_array_with_unknown_size_is_not_an_entry():
+    lines = _write_to_parcel(
+        [
+            "new-array v0, v5, [Z",
+            "const/4 v1, 0x0",
+            "iget-boolean v2, p0, Lcom/example/Foo;->mFirst:Z",
+            "aput-boolean v2, v0, v1",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeBooleanArray([Z)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == []
