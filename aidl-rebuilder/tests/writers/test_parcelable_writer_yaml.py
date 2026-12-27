@@ -92,3 +92,24 @@ def test_write_entry_with_null_value():
             "null_value": -1,
         },
     ]
+
+
+def test_write_entry_with_written_if():
+    entries = [
+        ParcelableEntry(
+            name="mData",
+            name_source="field",
+            type="android.os.Parcelable",
+            parcel_method="writeParcelable",
+            written_if="not_null",
+        )
+    ]
+    assert _write(entries) == [
+        {
+            "name": "mData",
+            "name_source": "field",
+            "type": "android.os.Parcelable",
+            "parcel_method": "writeParcelable",
+            "written_if": "not_null",
+        },
+    ]

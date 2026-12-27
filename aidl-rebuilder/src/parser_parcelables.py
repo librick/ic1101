@@ -596,6 +596,15 @@ def _scan_write_to_parcel(
         # p1.writeInt(v1.length)   <- this entry gets null_value: -1
         ...
 
+    12. value written only when the field is not null, with nothing written
+        otherwise (the entry gets `written_if: not_null`):
+        # v0 = this.mData
+        iget-object v0, p0, Lcom/example/MyClass;->mData:Landroid/os/Parcelable;
+        if-eqz v0, :cond_22
+        # p1.writeParcelable(v0, p2)
+        invoke-virtual {p1, v0, p2}, Landroid/os/Parcel;->writeParcelable(Landroid/os/Parcelable;I)V
+        :cond_22
+
     A branch the compiler placed after the method's return and that jumps back
     into the method is the alternative to the code just before the label it
     jumps to. When both write the same entries, the value is written once, so
@@ -660,6 +669,24 @@ def _scan_write_to_parcel(
     null_branch_labels: dict[str, str] = {}
     # Name of the field that is known to be null on the path being read.
     null_path_field: str | None = None
+    # Labels reached only when a field is not null, mapped to that field's name.
+    nonnull_branch_labels: dict[str, str] = {}
+    # Name of the field that is known not to be null on the path being read.
+    nonnull_path_field: str | None = None
+    # Entries emitted on a path taken only when their field is not null.
+    nonnull_only_entries: list[ParcelableEntry] = []
+    # Fields for which an entry was also emitted on their null path.
+    fields_written_when_null: set[str] = set()
+
+    def note_emitted(entry: ParcelableEntry) -> None:
+        """Record on which side of a null test of its field the entry was emitted."""
+        if entry.name is None:
+            return
+        if entry.name == nonnull_path_field:
+            nonnull_only_entries.append(entry)
+        if entry.name == null_path_field:
+            fields_written_when_null.add(entry.name)
+
     # Null constants written before the entry they stand in for was emitted:
     # field name -> (Parcel method, constant, index of the write in unlisted).
     deferred_null_values: dict[str, tuple[str, int, int]] = {}
@@ -679,6 +706,7 @@ def _scan_write_to_parcel(
         if stripped.startswith(":"):
             entries_at_label[stripped] = len(entries)
             null_path_field = null_branch_labels.get(stripped)
+            nonnull_path_field = nonnull_branch_labels.get(stripped)
             i += 1
             continue
 
@@ -686,6 +714,7 @@ def _scan_write_to_parcel(
             is_after_return = True
             block_start = len(entries)
             null_path_field = None
+            nonnull_path_field = None
             i += 1
             continue
 
@@ -704,6 +733,7 @@ def _scan_write_to_parcel(
                     del entry_lines[block_start:]
             block_start = len(entries)
             null_path_field = None
+            nonnull_path_field = None
             i += 1
             continue
 
@@ -771,8 +801,10 @@ def _scan_write_to_parcel(
                 # if-eqz jumps away when the value is null; if-nez falls through when it is.
                 if stripped.startswith("if-eqz"):
                     null_branch_labels[stripped.split()[-1]] = pending[0]
+                    nonnull_path_field = pending[0]
                 else:
                     null_path_field = pending[0]
+                    nonnull_branch_labels[stripped.split()[-1]] = pending[0]
             i += 1
             continue
 
@@ -886,6 +918,7 @@ def _scan_write_to_parcel(
 
             if len(entries) > entries_before:
                 entry_lines.append(i)
+                note_emitted(entries[-1])
                 # A null constant written earlier for this field stands in for this entry.
                 new_entry = entries[-1]
                 deferred = deferred_null_values.get(new_entry.name) if new_entry.name is not None else None
@@ -999,6 +1032,7 @@ def _scan_write_to_parcel(
                 )
             )
             entry_lines.append(i)
+            note_emitted(entries[-1])
             pending = None
             pending_reg = None
             pending_is_boolean = False
@@ -1095,6 +1129,16 @@ def _scan_write_to_parcel(
                 break
 
         i += 1
+
+    # An entry emitted only on its field's non-null path is conditional. Say so
+    # unless a presence flag, a null value or a write on the null path already does.
+    for entry in nonnull_only_entries:
+        is_marked = entry.name in fields_written_when_null or any(
+            other.name == entry.name and (other.writes == "presence" or other.null_value is not None)
+            for other in entries
+        )
+        if not is_marked and any(entry is listed for listed in entries):
+            entry.written_if = "not_null"
 
     return entries, unlisted
 

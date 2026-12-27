@@ -51,6 +51,12 @@ class ParcelableEntry:
     """The constant written by this call in place of the value when the field is
     null. Nothing else is written for the field in that case."""
 
+    written_if: str | None = None
+    """Condition under which this write happens at all, when nothing else on the
+    wire says so: 'not_null' when the write is skipped for a null field and no
+    flag, size or null_value marks that. None when the write always happens or
+    is already marked."""
+
     per_entry: list[ParcelableEntryPart] | None = None
     """For a 'size' entry followed by a loop over the collection, the writes
     made for each element, in order."""

@@ -269,14 +269,50 @@ def test_parse_write_to_parcel_presence_flag_when_null_branch_comes_first():
     ]
 
 
-def test_parse_write_to_parcel_null_tested_value_written_itself_is_a_plain_entry():
+def test_parse_write_to_parcel_value_written_only_when_not_null():
     lines = _write_to_parcel(
         [
+            "iget v0, p0, Lcom/example/Foo;->mCount:I",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeInt(I)V",
+            "iget-object v0, p0, Lcom/example/Foo;->mData:Landroid/os/Parcelable;",
+            "if-eqz v0, :cond_22",
+            "iget-object v0, p0, Lcom/example/Foo;->mData:Landroid/os/Parcelable;",
+            "invoke-virtual {p1, v0, p2}, Landroid/os/Parcel;->writeParcelable(Landroid/os/Parcelable;I)V",
+            ":cond_22",
             "iget-object v0, p0, Lcom/example/Foo;->mName:Ljava/lang/String;",
-            "if-eqz v0, :cond_9",
             "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V",
-            ":cond_9",
             "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        _COUNT_ENTRY,
+        ParcelableEntry(
+            name="mData",
+            name_source="field",
+            type="android.os.Parcelable",
+            parcel_method="writeParcelable",
+            written_if="not_null",
+        ),
+        ParcelableEntry(name="mName", name_source="field", type="java.lang.String", parcel_method="writeString"),
+    ]
+
+
+def test_parse_write_to_parcel_value_written_after_branches_rejoin_is_unconditional():
+    lines = _write_to_parcel(
+        [
+            "const/16 v3, 0x28",
+            "iget-object v1, p0, Lcom/example/Foo;->mName:Ljava/lang/String;",
+            "if-eqz v1, :cond_2d",
+            "iget-object v1, p0, Lcom/example/Foo;->mName:Ljava/lang/String;",
+            "const/4 v2, 0x0",
+            "invoke-virtual {v1, v2, v3}, Ljava/lang/String;->substring(II)Ljava/lang/String;",
+            "move-result-object v0",
+            ":goto_1a",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V",
+            "return-void",
+            ":cond_2d",
+            "iget-object v0, p0, Lcom/example/Foo;->mName:Ljava/lang/String;",
+            "goto :goto_1a",
         ]
     )
     assert _parse_write_to_parcel(lines, {}) == [
@@ -688,7 +724,13 @@ def test_parse_write_to_parcel_block_after_return_with_other_entries_is_kept():
         ]
     )
     assert _parse_write_to_parcel(lines, {}) == [
-        ParcelableEntry(name="mName", name_source="field", type="java.lang.String", parcel_method="writeString"),
+        ParcelableEntry(
+            name="mName",
+            name_source="field",
+            type="java.lang.String",
+            parcel_method="writeString",
+            written_if="not_null",
+        ),
         _COUNT_ENTRY,
         ParcelableEntry(name="mFallback", name_source="field", type="java.lang.String", parcel_method="writeString"),
     ]
@@ -710,7 +752,9 @@ def test_parse_write_to_parcel_main_path_after_return_is_kept():
         ]
     )
     assert _parse_write_to_parcel(lines, {}) == [
-        ParcelableEntry(name="mData", name_source="field", type="byte[]", parcel_method="writeByteArray"),
+        ParcelableEntry(
+            name="mData", name_source="field", type="byte[]", parcel_method="writeByteArray", written_if="not_null"
+        ),
     ]
 
 
