@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from models_aidl import Arg
+from models_aidl import Arg, Method
 from parser_interfaces import _parse_proxy_file
 
 _TRANSACT = [
@@ -12,7 +12,7 @@ _TRANSACT = [
 ]
 
 
-def _parse_proxy_args(tmp_path: Path, descriptor: str, before: list[str], after: list[str]) -> list[Arg]:
+def _parse_proxy_method(tmp_path: Path, descriptor: str, before: list[str], after: list[str]) -> Method:
     """Parse one proxy method whose body is `before`, a transact call, then `after`."""
     lines = [
         ".class Lcom/example/IFoo$Stub$Proxy;",
@@ -26,7 +26,48 @@ def _parse_proxy_args(tmp_path: Path, descriptor: str, before: list[str], after:
     proxy_path.write_text("\n".join(lines) + "\n")
     methods = _parse_proxy_file(str(proxy_path))
     assert len(methods) == 1
-    return methods[0].args
+    return methods[0]
+
+
+def _parse_proxy_args(tmp_path: Path, descriptor: str, before: list[str], after: list[str]) -> list[Arg]:
+    return _parse_proxy_method(tmp_path, descriptor, before, after).args
+
+
+def _signature_annotation(fragments: list[str]) -> list[str]:
+    return [
+        ".annotation system Ldalvik/annotation/Signature;",
+        "value = {",
+        *[f'"{fragment}",' for fragment in fragments],
+        "}",
+        ".end annotation",
+    ]
+
+
+def test_parse_proxy_file_return_type_without_signature_is_erased(tmp_path: Path):
+    method = _parse_proxy_method(tmp_path, "getItems(I)Ljava/util/List;", before=[], after=[])
+    assert method.return_type == "java.util.List"
+
+
+def test_parse_proxy_file_return_type_from_signature_is_generic(tmp_path: Path):
+    method = _parse_proxy_method(
+        tmp_path,
+        "getItems(I)Ljava/util/List;",
+        before=_signature_annotation(["(I)", "Ljava/util/List", "<", "Lcom/example/Item;", ">;"]),
+        after=[],
+    )
+    assert method.return_type == "java.util.List<com.example.Item>"
+    assert method.args == [Arg(type="int", name=None, direction="in")]
+
+
+def test_parse_proxy_file_generic_argument_keeps_plain_return_type(tmp_path: Path):
+    method = _parse_proxy_method(
+        tmp_path,
+        "setItems(Ljava/util/List;)I",
+        before=_signature_annotation(["(", "Ljava/util/List", "<", "Lcom/example/Item;", ">;)I"]),
+        after=[],
+    )
+    assert method.return_type == "int"
+    assert method.args == [Arg(type="java.util.List<com.example.Item>", name=None, direction="in")]
 
 
 def test_parse_proxy_file_parcelable_read_from_parcel_is_out(tmp_path: Path):

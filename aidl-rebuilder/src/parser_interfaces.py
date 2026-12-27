@@ -27,9 +27,11 @@ from parser_smali import (
 )
 from parser_jvm_types import (
     parse_jvm_type_erased,
+    parse_jvm_type_generic,
     parse_jvm_type_list_erased,
     parse_jvm_type_list_generic,
     parse_signature_arg_str,
+    parse_signature_return_str,
 )
 
 logger = logging.getLogger(__name__)
@@ -297,6 +299,7 @@ def _parse_proxy_file(proxy_path: str) -> list[Method]:
       - If a Ldalvik/annotation/Signature annotation is present in the method
         body, its fragments are concatenated and parsed with the generic type
         parser, and the result overrides the erased types positionally.
+        The annotation's return type overrides the erased return type.
       - Parameter names are collected from .param directives.
       - Directional tags (in/out/inout) are inferred from whether parameters
         are written before transact and/or read back after transact.
@@ -384,6 +387,11 @@ def _parse_proxy_file(proxy_path: str) -> list[Method]:
                             len(types),
                             len(parsed),
                         )
+                return_str = parse_signature_return_str(sig_ann.generic_signature)
+                if return_str is not None:
+                    generic_return_type = parse_jvm_type_generic(return_str)
+                    if generic_return_type:
+                        return_type = generic_return_type
                 continue
 
             i += 1
