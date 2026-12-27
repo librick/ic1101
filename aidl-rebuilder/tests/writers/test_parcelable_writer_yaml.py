@@ -129,7 +129,7 @@ def test_write_parcelable_is_identified_by_its_fully_qualified_name():
     ParcelableWriterYaml(stream).write([parcelable], ["/smali/root"])
     assert yaml.safe_load(stream.getvalue()) == {
         "com.example.Outer$Inner": {
-            "source_file": "root/com/example/Outer$Inner.smali",
+            "source_file": "./root/com/example/Outer$Inner.smali",
             "serialization": [],
         }
     }

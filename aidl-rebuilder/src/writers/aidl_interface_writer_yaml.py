@@ -31,9 +31,6 @@ class AidlInterfaceWriterYaml(AidlInterfaceWriter):
         )
 
     def _to_dict(self, iface: Interface, smali_dirs: list[str]) -> dict:
-        def rel(path):
-            return "./" + path_relative_to_root(path, smali_dirs)
-
         methods: dict[str, dict] = {}
         for m in iface.methods:
             add_unique(
@@ -50,8 +47,8 @@ class AidlInterfaceWriterYaml(AidlInterfaceWriter):
         return {
             "descriptor": iface.descriptor,
             "is_callback": iface.is_callback,
-            "stub": rel(iface.stub),
-            "proxy": rel(iface.proxy),
+            "stub": path_relative_to_root(iface.stub, smali_dirs),
+            "proxy": path_relative_to_root(iface.proxy, smali_dirs),
             "constants": [
                 {
                     "name": c.name,

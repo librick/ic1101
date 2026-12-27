@@ -7,14 +7,17 @@ class PathNotUnderAnyRootError(Exception):
 
 
 def path_relative_to_root(path: str, roots: list[str]) -> str:
-    """Return path as <basename(root)>/<relpath> for the first root it lives under.
+    """Return path as ./<basename(root)>/<relpath> for the first root it lives under.
+
+    The leading ./ marks the result as relative, so that it cannot be taken
+    for an absolute path.
 
     Raises PathNotUnderAnyRootError if path is not under any of the roots.
     """
     for root in roots:
         rel = os.path.relpath(path, root)
         if not rel.startswith(".."):
-            return os.path.join(os.path.basename(root), rel)
+            return os.path.join(".", os.path.basename(root), rel)
     raise PathNotUnderAnyRootError(f"path not under any root: {path}; roots: {roots}")
 
 
