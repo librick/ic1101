@@ -885,3 +885,86 @@ def test_parse_write_to_parcel_bytes_of_unrelated_stream_are_not_an_entry():
         ]
     )
     assert _parse_write_to_parcel(lines, {}) == []
+
+
+def test_parse_write_to_parcel_boolean_getter_boxed_for_write_value():
+    lines = _write_to_parcel(
+        [
+            "invoke-virtual {p0}, Lcom/example/Foo;->getAppId()I",
+            "move-result v1",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            "invoke-virtual {p0}, Lcom/example/Foo;->isDown()Z",
+            "move-result v1",
+            "invoke-static {v1}, Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;",
+            "move-result-object v1",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeValue(Ljava/lang/Object;)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(name="appId", name_source="getter", type="int", parcel_method="writeInt"),
+        ParcelableEntry(name="down", name_source="getter", type="boolean", parcel_method="writeValue"),
+    ]
+
+
+def test_parse_write_to_parcel_boxed_long_field():
+    lines = _write_to_parcel(
+        [
+            "iget-wide v2, p0, Lcom/example/Foo;->mTime:J",
+            "invoke-static {v2, v3}, Ljava/lang/Long;->valueOf(J)Ljava/lang/Long;",
+            "move-result-object v0",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeValue(Ljava/lang/Object;)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(name="mTime", name_source="field", type="long", parcel_method="writeValue"),
+    ]
+
+
+def test_parse_write_to_parcel_boolean_getter_written_as_int():
+    lines = _write_to_parcel(
+        [
+            "invoke-virtual {p0}, Lcom/example/Foo;->isEnabled()Z",
+            "move-result v0",
+            "if-eqz v0, :cond_c",
+            "const/4 v0, 0x1",
+            ":goto_8",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeInt(I)V",
+            "return-void",
+            ":cond_c",
+            "const/4 v0, 0x0",
+            "goto :goto_8",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(name="enabled", name_source="getter", type="boolean", parcel_method="writeInt"),
+    ]
+
+
+def test_parse_write_to_parcel_is_method_that_is_not_a_boolean_getter_is_ignored():
+    lines = _write_to_parcel(
+        [
+            "invoke-virtual {p0}, Lcom/example/Foo;->issue()I",
+            "move-result v0",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeInt(I)V",
+            "invoke-virtual {p0}, Lcom/example/Foo;->isCount()I",
+            "move-result v0",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeInt(I)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == []
+
+
+def test_parse_write_to_parcel_boxing_of_other_register_is_not_an_entry():
+    lines = _write_to_parcel(
+        [
+            "iget v1, p0, Lcom/example/Foo;->mCount:I",
+            "invoke-static {v5}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;",
+            "move-result-object v0",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeValue(Ljava/lang/Object;)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == []

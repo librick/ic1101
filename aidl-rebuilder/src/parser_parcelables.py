@@ -35,11 +35,11 @@ logger = logging.getLogger(__name__)
 # Example: `.method public final writeToParcel(Landroid/os/Parcel;I)V`
 _METHOD_WRITE_TO_PARCEL_RE = re.compile(r"^\.method\s+public\s+(?:final\s+)?writeToParcel\(Landroid/os/Parcel;I\)V")
 
-# Matches an invoke-virtual getter call (get* method with no arguments).
+# Matches an invoke-virtual getter call (get* or is* method with no arguments).
 # Captures:
 #   (1) register (the object the getter is called on),
 #   (2) owner class (JVM class path),
-#   (3) method name (full name including 'get' prefix, e.g. "getAppId"),
+#   (3) method name (full name including the 'get' or 'is' prefix, e.g. "getAppId"),
 #   (4) JVM return type descriptor.
 # Example: `invoke-virtual {p0}, Lcom/example/MyClass;->getAppId()I`
 # Example: `invoke-virtual {p0}, Lcom/example/MyClass;->getName()Ljava/lang/String;`
@@ -49,9 +49,21 @@ _GETTER_RE = re.compile(
     r"\},\s*L"
     r"([^;]+)"
     r";->"
-    r"(get\w+)"
+    r"((?:get|is)\w+)"
     r"\(\)"
     r"(.+)"
+)
+
+# Matches the boxing of a primitive into its wrapper class.
+# Captures:
+#   (1) register holding the primitive (the first of two for long and double),
+#   (2) wrapper class simple name.
+# Example: `invoke-static {v1}, Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;`
+# Example: `invoke-static {v2, v3}, Ljava/lang/Long;->valueOf(J)Ljava/lang/Long;`
+_BOXING_RE = re.compile(
+    r"^invoke-static\s+\{(\w+)(?:,\s*\w+)?\},\s*"
+    r"Ljava/lang/(Boolean|Byte|Character|Short|Integer|Long|Float|Double);->valueOf"
+    r"\([ZBCSIJFD]\)Ljava/lang/\2;"
 )
 
 # Matches an invoke-virtual call to a Parcel.writeXxx() method.
@@ -169,13 +181,17 @@ class ReadFromParcelCall:
 
 
 def _match_getter(line: str) -> _GetterCall | None:
-    """Match an invoke-virtual getter call (get* method with no arguments).
+    """Match an invoke-virtual getter call (get* or boolean is* method with no arguments).
 
     Example: `invoke-virtual {p0}, Lcom/example/MyClass;->getAppId()I`
     Example: `invoke-virtual {p0}, Lcom/example/MyClass;->getName()Ljava/lang/String;`
+    Example: `invoke-virtual {p0}, Lcom/example/MyClass;->isDown()Z`
     """
     m = _GETTER_RE.match(line.strip())
     if not m:
+        return None
+    method_name = m.group(3)
+    if method_name.startswith("is") and not (m.group(4) == "Z" and method_name[2:3].isupper()):
         return None
     return _GetterCall(
         register=m.group(1),
@@ -654,7 +670,7 @@ def _parse_write_to_parcel(
         getter = _match_getter(stripped)
         if getter and getter.register == "p0":
             # Strip prefix and lowercase first letter to recover property name
-            name = getter.method_name.removeprefix("get")
+            name = getter.method_name.removeprefix("is" if getter.method_name.startswith("is") else "get")
             name = name[0].lower() + name[1:]
             resolved_type = parse_jvm_type_erased(getter.return_type)
             # At this point, the next line we want looks like:
@@ -900,6 +916,20 @@ def _parse_write_to_parcel(
                 i += 1
                 continue
 
+        # Boxing of the pending primitive (e.g. Boolean.valueOf(v1)): the boxed
+        # object is still the pending value, so keep it through the move-result.
+        boxing = _BOXING_RE.match(stripped)
+        if boxing and pending is not None and boxing.group(1) == pending_reg:
+            awaiting_move_result = (pending[0], pending[1], pending[2])
+            awaiting_writes = pending_writes
+            size_receiver = None
+            pending = None
+            pending_reg = None
+            pending_is_boolean = False
+            pending_is_tested = False
+            i += 1
+            continue
+
         # move-result: stores the return value of a previous invoke
         move = match_move_result(stripped)
         if move:
@@ -910,6 +940,8 @@ def _parse_write_to_parcel(
                 pending = awaiting_move_result
                 pending_reg = move.dest_reg
                 pending_writes = awaiting_writes
+                # A boolean returned by a getter is converted to 0/1 like a boolean field.
+                pending_is_boolean = pending[2] == "getter" and pending[1] == "boolean"
                 awaiting_move_result = None
                 awaiting_writes = None
             elif pending_reg is not None and move.dest_reg == pending_reg:
