@@ -2,7 +2,7 @@ from typing import IO
 
 import yaml
 
-from models_parcelable import Parcelable, ParcelableEntry
+from models_parcelable import Parcelable, ParcelableEntry, ParcelableEntryPart
 from utils import add_unique, path_relative_to_root
 from writers.parcelable_writer import ParcelableWriter
 
@@ -53,8 +53,15 @@ class ParcelableWriterYaml(ParcelableWriter):
         if entry.written_if is not None:
             result["written_if"] = entry.written_if
         if entry.per_entry is not None:
-            result["per_entry"] = [
-                {"writes": part.writes, "type": part.type, "parcel_method": part.parcel_method}
-                for part in entry.per_entry
-            ]
+            result["per_entry"] = [self._part_to_dict(part) for part in entry.per_entry]
+        return result
+
+    def _part_to_dict(self, part: ParcelableEntryPart) -> dict:
+        result: dict = {
+            "part": part.part,
+            "type": part.type,
+            "parcel_method": part.parcel_method,
+        }
+        if part.writes is not None:
+            result["writes"] = part.writes
         return result

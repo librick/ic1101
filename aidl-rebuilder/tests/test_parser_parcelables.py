@@ -605,8 +605,10 @@ def test_parse_write_to_parcel_map_written_entry_by_entry():
             writes="size",
             null_value=-1,
             per_entry=[
-                ParcelableEntryPart(writes="key", type="java.lang.Integer", parcel_method="writeInt"),
-                ParcelableEntryPart(writes="value", type="java.lang.String", parcel_method="writeString"),
+                ParcelableEntryPart(
+                    part="key", type="java.lang.Integer", parcel_method="writeInt", writes="intValue()"
+                ),
+                ParcelableEntryPart(part="value", type="java.lang.String", parcel_method="writeString"),
             ],
         ),
         _COUNT_ENTRY,
@@ -639,8 +641,8 @@ def test_parse_write_to_parcel_map_with_key_written_directly():
     entries = _parse_write_to_parcel(lines, {}, {})
     assert entries[0].writes == "size"
     assert entries[0].per_entry == [
-        ParcelableEntryPart(writes="key", type="java.lang.String", parcel_method="writeString"),
-        ParcelableEntryPart(writes="value", type="java.lang.Object", parcel_method="writeValue"),
+        ParcelableEntryPart(part="key", type="java.lang.String", parcel_method="writeString"),
+        ParcelableEntryPart(part="value", type="java.lang.Object", parcel_method="writeValue"),
     ]
     assert entries[1:] == [_COUNT_ENTRY]
 
@@ -814,7 +816,7 @@ def test_parse_write_to_parcel_list_written_element_by_element():
             type=_LIST_TYPE,
             parcel_method="writeInt",
             writes="size",
-            per_entry=[ParcelableEntryPart(writes="element", type="java.util.Map", parcel_method="writeMap")],
+            per_entry=[ParcelableEntryPart(part="element", type="java.util.Map", parcel_method="writeMap")],
         ),
         _COUNT_ENTRY,
     ]
@@ -836,7 +838,7 @@ def test_parse_write_to_parcel_list_loop_without_reload_and_with_unboxing():
     entries = _parse_write_to_parcel(lines, {}, {})
     assert entries[0].writes == "size"
     assert entries[0].per_entry == [
-        ParcelableEntryPart(writes="element", type="java.lang.Integer", parcel_method="writeInt"),
+        ParcelableEntryPart(part="element", type="java.lang.Integer", parcel_method="writeInt", writes="intValue()"),
     ]
     assert entries[1:] == [_COUNT_ENTRY]
 

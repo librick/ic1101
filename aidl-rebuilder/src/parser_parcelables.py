@@ -243,7 +243,7 @@ def _next_instruction(lines: list[str], start: int) -> int | None:
     return None
 
 
-def _match_element_write(lines: list[str], start: int, value_reg: str) -> tuple[str, int] | None:
+def _match_element_write(lines: list[str], start: int, value_reg: str) -> tuple[str, str | None, int] | None:
     """Match the Parcel write of a loop element held in value_reg, starting at start.
 
     The element is written directly, or after one no-argument call on it:
@@ -253,14 +253,18 @@ def _match_element_write(lines: list[str], start: int, value_reg: str) -> tuple[
         move-result v4
         invoke-virtual {p1, v4}, Landroid/os/Parcel;->writeInt(I)V
 
-    Returns the Parcel method name and the index after the write, or None.
+    Returns the Parcel method name, the call made on the element if any (e.g.
+    "intValue()"), and the index after the write. Returns None if there is no
+    such write.
     """
     i = _next_instruction(lines, start)
     if i is None:
         return None
     written_reg = value_reg
+    call = None
     unboxing = match_invoke_virtual(lines[i])
     if unboxing is not None and unboxing.registers == [value_reg] and unboxing.arg_descriptor == "":
+        call = _format_call(unboxing.method_name, unboxing.arg_descriptor, [], {})
         i = _next_instruction(lines, i + 1)
         if i is None:
             return None
@@ -277,7 +281,7 @@ def _match_element_write(lines: list[str], start: int, value_reg: str) -> tuple[
     regs = [r.strip() for r in write.group(1).split(",")]
     if len(regs) < 2 or regs[1] != written_reg:
         return None
-    return write.group(2), i + 1
+    return write.group(2), call, i + 1
 
 
 def _match_cast_type(lines: list[str], start: int, reg: str) -> tuple[str, int]:
@@ -366,7 +370,7 @@ def _match_map_entry_loop(lines: list[str], start: int, map_reg: str) -> tuple[l
     key_write = _match_element_write(lines, after_key_cast, key_reg)
     if key_write is None:
         return None
-    key_method, after_key_write = key_write
+    key_method, key_call, after_key_write = key_write
 
     i = expect_call(after_key_write, match_invoke_virtual, "get", [map_reg, key_reg])
     if i is None:
@@ -376,15 +380,15 @@ def _match_map_entry_loop(lines: list[str], start: int, map_reg: str) -> tuple[l
     value_write = _match_element_write(lines, after_value_cast, value_reg)
     if value_write is None:
         return None
-    value_method, after_value_write = value_write
+    value_method, value_call, after_value_write = value_write
 
     i = _next_instruction(lines, after_value_write)
     if i is None or not lines[i].strip().startswith("goto"):
         return None
 
     parts = [
-        ParcelableEntryPart(writes="key", type=key_type, parcel_method=key_method),
-        ParcelableEntryPart(writes="value", type=value_type, parcel_method=value_method),
+        ParcelableEntryPart(part="key", type=key_type, parcel_method=key_method, writes=key_call),
+        ParcelableEntryPart(part="value", type=value_type, parcel_method=value_method, writes=value_call),
     ]
     return parts, i + 1
 
@@ -455,7 +459,7 @@ def _match_list_element_loop(
     element_write = _match_element_write(lines, after_cast, element.dest_reg)
     if element_write is None:
         return None
-    element_method, after_write = element_write
+    element_method, element_call, after_write = element_write
 
     i = _next_instruction(lines, after_write)
     if i is None:
@@ -467,7 +471,8 @@ def _match_list_element_loop(
     if i is None or not lines[i].strip().startswith("goto"):
         return None
 
-    return [ParcelableEntryPart(writes="element", type=element_type, parcel_method=element_method)], i + 1
+    part = ParcelableEntryPart(part="element", type=element_type, parcel_method=element_method, writes=element_call)
+    return [part], i + 1
 
 
 def _parse_field_getters(lines: list[str]) -> tuple[dict[str, tuple[str, str]], set[str]]:

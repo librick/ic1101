@@ -58,8 +58,10 @@ def test_write_size_entry_lists_per_entry_writes():
             parcel_method="writeInt",
             writes="size",
             per_entry=[
-                ParcelableEntryPart(writes="key", type="java.lang.Integer", parcel_method="writeInt"),
-                ParcelableEntryPart(writes="value", type="java.lang.String", parcel_method="writeString"),
+                ParcelableEntryPart(
+                    part="key", type="java.lang.Integer", parcel_method="writeInt", writes="intValue()"
+                ),
+                ParcelableEntryPart(part="value", type="java.lang.String", parcel_method="writeString"),
             ],
         )
     ]
@@ -71,8 +73,8 @@ def test_write_size_entry_lists_per_entry_writes():
             "parcel_method": "writeInt",
             "writes": "size",
             "per_entry": [
-                {"writes": "key", "type": "java.lang.Integer", "parcel_method": "writeInt"},
-                {"writes": "value", "type": "java.lang.String", "parcel_method": "writeString"},
+                {"part": "key", "type": "java.lang.Integer", "parcel_method": "writeInt", "writes": "intValue()"},
+                {"part": "value", "type": "java.lang.String", "parcel_method": "writeString"},
             ],
         },
     ]

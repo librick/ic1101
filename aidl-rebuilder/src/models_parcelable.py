@@ -5,15 +5,20 @@ from dataclasses import dataclass, field
 class ParcelableEntryPart:
     """One Parcel write made for every element of a collection."""
 
-    writes: str
-    """Which part of the element is written: 'key' or 'value' of a map entry,
-    or 'element' for a list element written whole."""
+    part: str
+    """Which part of the element this is: 'key' or 'value' of a map entry, or
+    'element' for a list element as a whole."""
 
     type: str
     """Java type name of that part (e.g. 'java.lang.Integer')."""
 
     parcel_method: str
     """The Parcel.writeXxx method used to serialize that part."""
+
+    writes: str | None = None
+    """What this write carries when it is not the part itself, with the same
+    meaning as ParcelableEntry.writes: the call made on the part whose result
+    is written, e.g. 'intValue()'. None when the part itself is written."""
 
 
 @dataclass
