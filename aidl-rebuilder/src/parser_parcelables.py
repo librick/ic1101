@@ -11,7 +11,7 @@ import logging
 import re
 
 from utils import read_file_lines
-from models_parcelable import Parcelable, ParcelableEntry
+from models_parcelable import Parcelable, ParcelableEntry, ParcelableEntryPart
 from parser_jvm_types import parse_jvm_type_erased, parse_jvm_type_generic
 from utils import find_line
 from parser_smali import (
@@ -94,6 +94,13 @@ _NEW_ARRAY_RE = re.compile(r"^new-array\s+(\w+),\s*(\w+),\s*(\S+)")
 # Example: `aput-boolean v2, v0, v1`
 _APUT_BOOLEAN_RE = re.compile(r"^aput-boolean\s+(\w+),\s*(\w+),\s*(\w+)")
 
+# Matches a check-cast instruction.
+# Captures:
+#   (1) register,
+#   (2) JVM type descriptor.
+# Example: `check-cast v2, Ljava/lang/Integer;`
+_CHECK_CAST_RE = re.compile(r"^check-cast\s+(\w+),\s*(\S+)")
+
 # Matchers whose dest_reg should invalidate pending register tracking.
 _CLOBBER_MATCHERS = [match_array_length, match_const]
 
@@ -149,6 +156,167 @@ def _match_getter(line: str) -> _GetterCall | None:
         method_name=m.group(3),
         return_type=m.group(4),
     )
+
+
+def _next_instruction(lines: list[str], start: int) -> int | None:
+    """Return the index of the first instruction at or after start.
+
+    Skips blank lines, labels, comments and directives. Returns None when the
+    method ends first.
+    """
+    for i in range(start, len(lines)):
+        stripped = lines[i].strip()
+        if stripped == ".end method":
+            return None
+        if stripped and not stripped.startswith((".", ":", "#")):
+            return i
+    return None
+
+
+def _match_element_write(lines: list[str], start: int, value_reg: str) -> tuple[str, int] | None:
+    """Match the Parcel write of a loop element held in value_reg, starting at start.
+
+    The element is written directly, or after one no-argument call on it:
+        invoke-virtual {p1, v4}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V
+    or:
+        invoke-virtual {v2}, Ljava/lang/Integer;->intValue()I
+        move-result v4
+        invoke-virtual {p1, v4}, Landroid/os/Parcel;->writeInt(I)V
+
+    Returns the Parcel method name and the index after the write, or None.
+    """
+    i = _next_instruction(lines, start)
+    if i is None:
+        return None
+    written_reg = value_reg
+    unboxing = match_invoke_virtual(lines[i])
+    if unboxing is not None and unboxing.registers == [value_reg] and unboxing.arg_descriptor == "":
+        i = _next_instruction(lines, i + 1)
+        if i is None:
+            return None
+        result = match_move_result(lines[i])
+        if result is None:
+            return None
+        written_reg = result.dest_reg
+        i = _next_instruction(lines, i + 1)
+        if i is None:
+            return None
+    write = _PARCEL_WRITE_RE.match(lines[i].strip())
+    if write is None:
+        return None
+    regs = [r.strip() for r in write.group(1).split(",")]
+    if len(regs) < 2 or regs[1] != written_reg:
+        return None
+    return write.group(2), i + 1
+
+
+def _match_cast_type(lines: list[str], start: int, reg: str) -> tuple[str, int]:
+    """Read an optional check-cast of reg at start.
+
+    Returns the Java type and the index after the cast, or java.lang.Object
+    and start when there is no cast.
+    """
+    i = _next_instruction(lines, start)
+    if i is not None:
+        cast = _CHECK_CAST_RE.match(lines[i].strip())
+        if cast and cast.group(1) == reg:
+            return parse_jvm_type_erased(cast.group(2)), i + 1
+    return "java.lang.Object", start
+
+
+def _match_map_entry_loop(lines: list[str], start: int, map_reg: str) -> tuple[list[ParcelableEntryPart], int] | None:
+    """Match a loop that writes every key and value of the map in map_reg.
+
+    The loop must have exactly this shape, starting at start:
+        invoke-virtual {v3}, Ljava/util/HashMap;->keySet()Ljava/util/Set;
+        move-result-object v4
+        invoke-interface {v4}, Ljava/util/Set;->iterator()Ljava/util/Iterator;
+        move-result-object v1
+        :goto_8c
+        invoke-interface {v1}, Ljava/util/Iterator;->hasNext()Z
+        move-result v4
+        if-eqz v4, :cond_b3
+        invoke-interface {v1}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+        move-result-object v2
+        check-cast v2, Ljava/lang/Integer;
+        <write of the key, see _match_element_write>
+        invoke-virtual {v3, v2}, Ljava/util/HashMap;->get(Ljava/lang/Object;)Ljava/lang/Object;
+        move-result-object v4
+        check-cast v4, Ljava/lang/String;
+        <write of the value, see _match_element_write>
+        goto :goto_8c
+
+    Returns the key and value parts and the index after the loop, or None if
+    any step differs.
+    """
+
+    def expect_call(i: int | None, matcher, method_name: str, registers: list[str]) -> int | None:
+        """Match a call followed by its move-result; return the index of the move-result."""
+        i = _next_instruction(lines, i) if i is not None else None
+        if i is None:
+            return None
+        call = matcher(lines[i])
+        if call is None or call.method_name != method_name or call.registers != registers:
+            return None
+        i = _next_instruction(lines, i + 1)
+        if i is None or match_move_result(lines[i]) is None:
+            return None
+        return i
+
+    def result_reg(i: int) -> str:
+        move = match_move_result(lines[i])
+        assert move is not None
+        return move.dest_reg
+
+    i = expect_call(start, match_invoke_virtual, "keySet", [map_reg])
+    if i is None:
+        return None
+    i = expect_call(i + 1, match_invoke_interface, "iterator", [result_reg(i)])
+    if i is None:
+        return None
+    iterator_reg = result_reg(i)
+
+    i = expect_call(i + 1, match_invoke_interface, "hasNext", [iterator_reg])
+    if i is None:
+        return None
+    has_next_reg = result_reg(i)
+    i = _next_instruction(lines, i + 1)
+    if i is None:
+        return None
+    exit_test = lines[i].strip()
+    zero_test = _IF_ZERO_TEST_RE.match(exit_test)
+    if not exit_test.startswith("if-eqz") or zero_test is None or zero_test.group(1) != has_next_reg:
+        return None
+
+    i = expect_call(i + 1, match_invoke_interface, "next", [iterator_reg])
+    if i is None:
+        return None
+    key_reg = result_reg(i)
+    key_type, after_key_cast = _match_cast_type(lines, i + 1, key_reg)
+    key_write = _match_element_write(lines, after_key_cast, key_reg)
+    if key_write is None:
+        return None
+    key_method, after_key_write = key_write
+
+    i = expect_call(after_key_write, match_invoke_virtual, "get", [map_reg, key_reg])
+    if i is None:
+        return None
+    value_reg = result_reg(i)
+    value_type, after_value_cast = _match_cast_type(lines, i + 1, value_reg)
+    value_write = _match_element_write(lines, after_value_cast, value_reg)
+    if value_write is None:
+        return None
+    value_method, after_value_write = value_write
+
+    i = _next_instruction(lines, after_value_write)
+    if i is None or not lines[i].strip().startswith("goto"):
+        return None
+
+    parts = [
+        ParcelableEntryPart(writes="key", type=key_type, parcel_method=key_method),
+        ParcelableEntryPart(writes="value", type=value_type, parcel_method=value_method),
+    ]
+    return parts, i + 1
 
 
 def _parse_write_to_parcel(
@@ -214,6 +382,17 @@ def _parse_write_to_parcel(
         # p1.writeBooleanArray(v0)
         invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeBooleanArray([Z)V
 
+    7. collection size, optionally followed by a loop over a map's entries
+       (one entry with `writes: size`, and the loop's writes in `per_entry`):
+        # v3 = this.mParams
+        iget-object v3, p0, Lcom/example/MyClass;->mParams:Ljava/util/HashMap;
+        # p1.writeInt(v3.size())
+        invoke-virtual {v3}, Ljava/util/HashMap;->size()I
+        move-result v4
+        invoke-virtual {p1, v4}, Landroid/os/Parcel;->writeInt(I)V
+        # for each key: p1.writeInt(key); p1.writeString(v3.get(key))
+        (see _match_map_entry_loop)
+
     Register tracking rejects false matches from intermediate transformations
     like getDate().getTime() -> writeLong (the move-result from getTime()
     overwrites the pending register, invalidating the getter's field info)
@@ -241,6 +420,8 @@ def _parse_write_to_parcel(
     # True once a conditional branch has tested the pending boolean's register.
     pending_is_tested: bool = False
     awaiting_move_result: tuple[str, str, str] | None = None  # from getter or chained call
+    # Register of the collection whose size() result is pending or awaited.
+    size_receiver: str | None = None
     # Registers currently holding a known int constant, and its value.
     const_ints: dict[str, int] = {}
     # boolean[] arrays created in this method, by register: the field stored at
@@ -271,6 +452,7 @@ def _parse_write_to_parcel(
             pending_reg = iget.dest_reg
             pending_is_boolean = iget.variant == "boolean"
             pending_is_tested = False
+            size_receiver = None
             awaiting_move_result = None
             const_ints.pop(iget.dest_reg, None)
             inline_arrays.pop(iget.dest_reg, None)
@@ -289,6 +471,7 @@ def _parse_write_to_parcel(
             # - `move-result-object v1`
             # where the destination register can be anything (v0, v1, etc.)
             awaiting_move_result = (name, resolved_type, "getter")
+            size_receiver = None
             pending = None
             pending_reg = None
             pending_is_boolean = False
@@ -371,19 +554,26 @@ def _parse_write_to_parcel(
                         )
                     )
             elif pending is not None and pending_reg is not None and (is_pending_value or is_pending_as_constant):
-                entries.append(
-                    ParcelableEntry(
-                        name=pending[0],
-                        name_source=pending[2],
-                        type=pending[1],
-                        parcel_method=method_name,
-                    )
+                entry = ParcelableEntry(
+                    name=pending[0],
+                    name_source=pending[2],
+                    type=pending[1],
+                    parcel_method=method_name,
                 )
+                entries.append(entry)
+                if size_receiver is not None and is_pending_value:
+                    entry.writes = "size"
+                    loop = _match_map_entry_loop(lines, i + 1, size_receiver)
+                    if loop is not None:
+                        entry.per_entry, after_loop = loop
+                        # Resume at the line after the loop; the += 1 below is undone here.
+                        i = after_loop - 1
 
             pending = None
             pending_reg = None
             pending_is_boolean = False
             pending_is_tested = False
+            size_receiver = None
             awaiting_move_result = None
             i += 1
             continue
@@ -421,6 +611,14 @@ def _parse_write_to_parcel(
             reg_match = re.search(r"\{(\w+)", stripped)
             if reg_match and reg_match.group(1) == pending_reg:
                 awaiting_move_result = (pending[0], pending[1], pending[2])
+                chained = match_invoke_virtual(stripped)
+                is_size_call = (
+                    chained is not None
+                    and chained.method_name == "size"
+                    and chained.arg_descriptor == ""
+                    and chained.return_descriptor == "I"
+                )
+                size_receiver = pending_reg if is_size_call else None
                 pending = None
                 pending_reg = None
                 pending_is_boolean = False

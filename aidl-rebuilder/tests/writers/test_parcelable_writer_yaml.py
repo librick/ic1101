@@ -2,7 +2,7 @@ import io
 
 import yaml
 
-from models_parcelable import Parcelable, ParcelableEntry
+from models_parcelable import Parcelable, ParcelableEntry, ParcelableEntryPart
 from writers.parcelable_writer_yaml import ParcelableWriterYaml
 
 
@@ -43,5 +43,34 @@ def test_write_inline_array_entry_lists_elements():
             "type": "boolean[]",
             "parcel_method": "writeBooleanArray",
             "elements": ["mFirst", "mSecond"],
+        },
+    ]
+
+
+def test_write_size_entry_lists_per_entry_writes():
+    entries = [
+        ParcelableEntry(
+            name="mParams",
+            name_source="field",
+            type="java.util.HashMap<java.lang.Integer, java.lang.String>",
+            parcel_method="writeInt",
+            writes="size",
+            per_entry=[
+                ParcelableEntryPart(writes="key", type="java.lang.Integer", parcel_method="writeInt"),
+                ParcelableEntryPart(writes="value", type="java.lang.String", parcel_method="writeString"),
+            ],
+        )
+    ]
+    assert _write(entries) == [
+        {
+            "name": "mParams",
+            "name_source": "field",
+            "type": "java.util.HashMap<java.lang.Integer, java.lang.String>",
+            "parcel_method": "writeInt",
+            "writes": "size",
+            "per_entry": [
+                {"writes": "key", "type": "java.lang.Integer", "parcel_method": "writeInt"},
+                {"writes": "value", "type": "java.lang.String", "parcel_method": "writeString"},
+            ],
         },
     ]

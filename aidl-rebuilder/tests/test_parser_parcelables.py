@@ -1,4 +1,4 @@
-from models_parcelable import ParcelableEntry
+from models_parcelable import ParcelableEntry, ParcelableEntryPart
 from parser_parcelables import _parse_write_to_parcel
 
 
@@ -356,3 +356,138 @@ def test_parse_write_to_parcel_inline_boolean_array_with_unknown_size_is_not_an_
         ]
     )
     assert _parse_write_to_parcel(lines, {}) == []
+
+
+_MAP_HEAD = [
+    "iget-object v3, p0, Lcom/example/Foo;->mParams:Ljava/util/HashMap;",
+    "if-eqz v3, :cond_af",
+    "invoke-virtual {v3}, Ljava/util/HashMap;->size()I",
+    "move-result v4",
+    "invoke-virtual {p1, v4}, Landroid/os/Parcel;->writeInt(I)V",
+]
+
+_MAP_TAIL = [
+    ":cond_af",
+    "const/4 v4, -0x1",
+    "invoke-virtual {p1, v4}, Landroid/os/Parcel;->writeInt(I)V",
+    ":cond_b3",
+    "iget v4, p0, Lcom/example/Foo;->mCount:I",
+    "invoke-virtual {p1, v4}, Landroid/os/Parcel;->writeInt(I)V",
+    "return-void",
+]
+
+_MAP_GENERICS = {"mParams": "Ljava/util/HashMap<Ljava/lang/Integer;Ljava/lang/String;>;"}
+_MAP_TYPE = "java.util.HashMap<java.lang.Integer, java.lang.String>"
+_COUNT_ENTRY = ParcelableEntry(name="mCount", name_source="field", type="int", parcel_method="writeInt")
+
+
+def test_parse_write_to_parcel_map_written_entry_by_entry():
+    lines = _write_to_parcel(
+        [
+            *_MAP_HEAD,
+            "invoke-virtual {v3}, Ljava/util/HashMap;->keySet()Ljava/util/Set;",
+            "move-result-object v4",
+            "invoke-interface {v4}, Ljava/util/Set;->iterator()Ljava/util/Iterator;",
+            "move-result-object v1",
+            '.local v1, "i$":Ljava/util/Iterator;',
+            ":goto_8c",
+            "invoke-interface {v1}, Ljava/util/Iterator;->hasNext()Z",
+            "move-result v4",
+            "if-eqz v4, :cond_b3",
+            "invoke-interface {v1}, Ljava/util/Iterator;->next()Ljava/lang/Object;",
+            "move-result-object v2",
+            "check-cast v2, Ljava/lang/Integer;",
+            '.local v2, "key":Ljava/lang/Integer;',
+            "invoke-virtual {v2}, Ljava/lang/Integer;->intValue()I",
+            "move-result v4",
+            "invoke-virtual {p1, v4}, Landroid/os/Parcel;->writeInt(I)V",
+            "invoke-virtual {v3, v2}, Ljava/util/HashMap;->get(Ljava/lang/Object;)Ljava/lang/Object;",
+            "move-result-object v4",
+            "check-cast v4, Ljava/lang/String;",
+            "invoke-virtual {p1, v4}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V",
+            "goto :goto_8c",
+            *_MAP_TAIL,
+        ]
+    )
+    assert _parse_write_to_parcel(lines, _MAP_GENERICS) == [
+        ParcelableEntry(
+            name="mParams",
+            name_source="field",
+            type=_MAP_TYPE,
+            parcel_method="writeInt",
+            writes="size",
+            per_entry=[
+                ParcelableEntryPart(writes="key", type="java.lang.Integer", parcel_method="writeInt"),
+                ParcelableEntryPart(writes="value", type="java.lang.String", parcel_method="writeString"),
+            ],
+        ),
+        _COUNT_ENTRY,
+    ]
+
+
+def test_parse_write_to_parcel_map_with_key_written_directly():
+    lines = _write_to_parcel(
+        [
+            *_MAP_HEAD,
+            "invoke-virtual {v3}, Ljava/util/HashMap;->keySet()Ljava/util/Set;",
+            "move-result-object v4",
+            "invoke-interface {v4}, Ljava/util/Set;->iterator()Ljava/util/Iterator;",
+            "move-result-object v1",
+            ":goto_8c",
+            "invoke-interface {v1}, Ljava/util/Iterator;->hasNext()Z",
+            "move-result v4",
+            "if-eqz v4, :cond_b3",
+            "invoke-interface {v1}, Ljava/util/Iterator;->next()Ljava/lang/Object;",
+            "move-result-object v2",
+            "check-cast v2, Ljava/lang/String;",
+            "invoke-virtual {p1, v2}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V",
+            "invoke-virtual {v3, v2}, Ljava/util/HashMap;->get(Ljava/lang/Object;)Ljava/lang/Object;",
+            "move-result-object v4",
+            "invoke-virtual {p1, v4}, Landroid/os/Parcel;->writeValue(Ljava/lang/Object;)V",
+            "goto :goto_8c",
+            *_MAP_TAIL,
+        ]
+    )
+    entries = _parse_write_to_parcel(lines, {})
+    assert entries[0].writes == "size"
+    assert entries[0].per_entry == [
+        ParcelableEntryPart(writes="key", type="java.lang.String", parcel_method="writeString"),
+        ParcelableEntryPart(writes="value", type="java.lang.Object", parcel_method="writeValue"),
+    ]
+    assert entries[1:] == [_COUNT_ENTRY]
+
+
+def test_parse_write_to_parcel_collection_size_without_loop():
+    lines = _write_to_parcel([*_MAP_HEAD, *_MAP_TAIL])
+    assert _parse_write_to_parcel(lines, _MAP_GENERICS) == [
+        ParcelableEntry(name="mParams", name_source="field", type=_MAP_TYPE, parcel_method="writeInt", writes="size"),
+        _COUNT_ENTRY,
+    ]
+
+
+def test_parse_write_to_parcel_map_loop_of_other_shape_has_no_per_entry():
+    lines = _write_to_parcel(
+        [
+            *_MAP_HEAD,
+            "invoke-virtual {v3}, Ljava/util/HashMap;->keySet()Ljava/util/Set;",
+            "move-result-object v4",
+            "invoke-interface {v4}, Ljava/util/Set;->iterator()Ljava/util/Iterator;",
+            "move-result-object v1",
+            ":goto_8c",
+            "invoke-interface {v1}, Ljava/util/Iterator;->hasNext()Z",
+            "move-result v4",
+            "if-eqz v4, :cond_b3",
+            "invoke-interface {v1}, Ljava/util/Iterator;->next()Ljava/lang/Object;",
+            "move-result-object v2",
+            "check-cast v2, Ljava/lang/Integer;",
+            "invoke-static {v2}, Lcom/example/Util;->encode(Ljava/lang/Integer;)I",
+            "move-result v4",
+            "invoke-virtual {p1, v4}, Landroid/os/Parcel;->writeInt(I)V",
+            "goto :goto_8c",
+            *_MAP_TAIL,
+        ]
+    )
+    assert _parse_write_to_parcel(lines, _MAP_GENERICS) == [
+        ParcelableEntry(name="mParams", name_source="field", type=_MAP_TYPE, parcel_method="writeInt", writes="size"),
+        _COUNT_ENTRY,
+    ]

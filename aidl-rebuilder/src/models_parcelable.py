@@ -2,6 +2,20 @@ from dataclasses import dataclass, field
 
 
 @dataclass
+class ParcelableEntryPart:
+    """One Parcel write made for every element of a collection."""
+
+    writes: str
+    """Which part of the element is written: 'key' or 'value'."""
+
+    type: str
+    """Java type name of that part (e.g. 'java.lang.Integer')."""
+
+    parcel_method: str
+    """The Parcel.writeXxx method used to serialize that part."""
+
+
+@dataclass
 class ParcelableEntry:
     """A single entry in a Parcelable's writeToParcel serialization sequence."""
 
@@ -24,6 +38,14 @@ class ParcelableEntry:
 
     elements: list[str] | None = None
     """For an 'inline_array' entry, the field stored at each array index, in index order."""
+
+    writes: str | None = None
+    """What this write carries when it is not the value itself: 'size' when the
+    collection's element count is written. None when the value itself is written."""
+
+    per_entry: list[ParcelableEntryPart] | None = None
+    """For a 'size' entry followed by a loop over the collection, the writes
+    made for each element, in order."""
 
 
 @dataclass
