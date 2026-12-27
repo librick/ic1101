@@ -13,7 +13,12 @@ import re
 
 from utils import read_file_lines
 from models_parcelable import Parcelable, ParcelableEntry, ParcelableEntryPart
-from parser_jvm_types import PRIMITIVES, parse_jvm_type_erased, parse_jvm_type_generic
+from parser_jvm_types import (
+    PRIMITIVES,
+    parse_jvm_type_erased,
+    parse_jvm_type_generic,
+    parse_jvm_type_list_erased,
+)
 from utils import find_line
 from parser_smali import (
     match_method,
@@ -545,6 +550,20 @@ def _resolve_field_getters(smali_path: str, lines: list[str], jvm_class_path: st
         defined |= super_defined
 
 
+def _format_call(method_name: str, arg_descriptor: str, arg_regs: list[str], const_ints: dict[str, int]) -> str:
+    """Render a method call for display, e.g. "getTime()" or "substring(0, 40)".
+
+    An argument is shown by value when its register holds a known int constant,
+    and by its Java type otherwise.
+    """
+    arg_types = parse_jvm_type_list_erased(arg_descriptor)
+    if len(arg_types) != len(arg_regs):
+        # long and double arguments take two registers each; show types only.
+        return f"{method_name}({', '.join(arg_types)})"
+    args = [str(const_ints[reg]) if reg in const_ints else arg_type for reg, arg_type in zip(arg_regs, arg_types)]
+    return f"{method_name}({', '.join(args)})"
+
+
 @dataclasses.dataclass(frozen=True)
 class UnlistedWrite:
     """A Parcel write in writeToParcel that produced no entry.
@@ -729,9 +748,10 @@ def _scan_write_to_parcel(
         invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V
         goto :goto_1d
 
-    Register tracking rejects false matches from intermediate transformations
-    like getDate().getTime() -> writeLong (the move-result from getTime()
-    overwrites the pending register, invalidating the getter's field info).
+    For a chained call other than size(), the call is recorded in `writes` as
+    it appears in the code, e.g. `writes: getTime()`, with constant arguments
+    shown by value. It is not recorded when another path joins between the call
+    and the write, or when the other branch writes the value without the call.
 
     Entries are returned in serialization order.
     """
@@ -767,6 +787,10 @@ def _scan_write_to_parcel(
     # by something other than a chained call (e.g. "java_serialized").
     pending_writes: str | None = None
     awaiting_writes: str | None = None
+    # The call made on the field whose result is the pending or awaited value,
+    # as written in the code (e.g. "getTime()"). Not set for size().
+    pending_call: str | None = None
+    awaiting_call: str | None = None
     # ObjectOutputStream registers, mapped to the register of the stream each writes to.
     object_streams: dict[str, str] = {}
     # Byte stream registers, mapped to the one value serialized into each so far.
@@ -816,6 +840,8 @@ def _scan_write_to_parcel(
 
         if stripped.startswith(":"):
             entries_at_label[stripped] = len(entries)
+            # Another path may join here with a different value in the register.
+            pending_call = None
             null_path_field = null_branch_labels.get(stripped)
             nonnull_path_field = nonnull_branch_labels.get(stripped)
             i += 1
@@ -835,7 +861,14 @@ def _scan_write_to_parcel(
             block = entries[block_start:]
             rejoin = entries_at_label.get(stripped.split()[-1])
             if is_after_return and block and rejoin is not None and len(block) <= rejoin <= block_start:
-                if entries[rejoin - len(block) : rejoin] == block:
+                inline = entries[rejoin - len(block) : rejoin]
+                # The same write on both branches, whatever call each applies to the value.
+                if [dataclasses.replace(e, writes=None) for e in inline] == [
+                    dataclasses.replace(e, writes=None) for e in block
+                ]:
+                    for kept, dropped in zip(inline, block):
+                        if kept.writes != dropped.writes:
+                            kept.writes = None
                     unlisted.extend(
                         UnlistedWrite(line_index=line, parcel_method=entry.parcel_method, reason="alternate_branch")
                         for entry, line in zip(block, entry_lines[block_start:])
@@ -867,7 +900,9 @@ def _scan_write_to_parcel(
             pending_is_tested = False
             size_receiver = None
             pending_writes = None
+            pending_call = None
             awaiting_writes = None
+            awaiting_call = None
             awaiting_move_result = None
             const_ints.pop(iget.dest_reg, None)
             inline_arrays.pop(iget.dest_reg, None)
@@ -891,7 +926,9 @@ def _scan_write_to_parcel(
                 awaiting_move_result = (getter.method_name, parse_jvm_type_erased(getter.return_type), "method")
             size_receiver = None
             pending_writes = None
+            pending_call = None
             awaiting_writes = None
+            awaiting_call = None
             pending = None
             pending_reg = None
             pending_is_boolean = False
@@ -1019,6 +1056,8 @@ def _scan_write_to_parcel(
                     entry.writes = "presence"
                 elif pending_writes is not None and is_pending_value:
                     entry.writes = pending_writes
+                elif pending_call is not None and is_pending_value:
+                    entry.writes = pending_call
                 elif size_receiver is not None and is_pending_value:
                     entry.writes = "size"
                     loop = _match_map_entry_loop(lines, i + 1, size_receiver)
@@ -1071,7 +1110,9 @@ def _scan_write_to_parcel(
             pending_is_tested = False
             size_receiver = None
             pending_writes = None
+            pending_call = None
             awaiting_writes = None
+            awaiting_call = None
             awaiting_move_result = None
             i += 1
             continue
@@ -1118,6 +1159,7 @@ def _scan_write_to_parcel(
         ):
             awaiting_move_result = serialized_streams[stream_call.registers[0]]
             awaiting_writes = "java_serialized"
+            awaiting_call = None
             size_receiver = None
             pending = None
             pending_reg = None
@@ -1161,8 +1203,11 @@ def _scan_write_to_parcel(
             reg_match = re.search(r"\{(\w+)", stripped)
             if reg_match and reg_match.group(1) == pending_reg:
                 awaiting_move_result = (pending[0], pending[1], pending[2])
+                previous_call = pending_call
                 pending_writes = None
+                pending_call = None
                 awaiting_writes = None
+                awaiting_call = None
                 chained = match_invoke_virtual(stripped)
                 is_size_call = (
                     chained is not None
@@ -1171,6 +1216,9 @@ def _scan_write_to_parcel(
                     and chained.return_descriptor == "I"
                 )
                 size_receiver = pending_reg if is_size_call else None
+                if chained is not None and not is_size_call:
+                    call = _format_call(chained.method_name, chained.arg_descriptor, chained.registers[1:], const_ints)
+                    awaiting_call = call if previous_call is None else f"{previous_call}.{call}"
                 pending = None
                 pending_reg = None
                 pending_is_boolean = False
@@ -1184,6 +1232,7 @@ def _scan_write_to_parcel(
         if boxing and pending is not None and boxing.group(1) == pending_reg:
             awaiting_move_result = (pending[0], pending[1], pending[2])
             awaiting_writes = pending_writes
+            awaiting_call = pending_call
             size_receiver = None
             pending = None
             pending_reg = None
@@ -1203,10 +1252,12 @@ def _scan_write_to_parcel(
                 pending = awaiting_move_result
                 pending_reg = move.dest_reg
                 pending_writes = awaiting_writes
+                pending_call = awaiting_call
                 # A boolean returned by a call is converted to 0/1 like a boolean field.
                 pending_is_boolean = pending[1] == "boolean"
                 awaiting_move_result = None
                 awaiting_writes = None
+                awaiting_call = None
             elif pending_reg is not None and move.dest_reg == pending_reg:
                 # Something else wrote to our pending register, invalidate
                 pending = None

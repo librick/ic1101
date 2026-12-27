@@ -43,11 +43,12 @@ class ParcelableEntry:
     """For an 'inline_array' entry, the field stored at each array index, in index order."""
 
     writes: str | None = None
-    """What this write carries when it is not the value itself: 'size' when the
-    array's or collection's element count is written, 'presence' when a 1/0 flag
-    says whether the value follows, 'java_serialized' when the bytes written are
-    the value in Java serialization form (ObjectOutputStream). None when the
-    value itself is written."""
+    """What this write carries when it is not the value itself. One of: 'size'
+    (the array's or collection's element count); 'presence' (a 1/0 flag saying
+    whether the value follows); 'java_serialized' (the value in Java
+    serialization form, ObjectOutputStream); or the call made on the value whose
+    result is written, as it appears in the code, e.g. 'getTime()' or 'name()'.
+    None when the value itself is written."""
 
     null_value: int | None = None
     """The constant written by this call in place of the value when the field is

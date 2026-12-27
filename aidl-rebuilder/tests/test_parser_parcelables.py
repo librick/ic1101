@@ -3,6 +3,7 @@ from pathlib import Path
 
 from parser_parcelables import (
     UnlistedWrite,
+    _format_call,
     _parse_field_getters,
     _parse_write_to_parcel,
     _resolve_field_getters,
@@ -115,7 +116,9 @@ def test_parse_write_to_parcel_chained_call_keeps_field_name():
         ]
     )
     assert _parse_write_to_parcel(lines, {}, {}) == [
-        ParcelableEntry(name="mStartTime", name_source="field", type="java.util.Date", parcel_method="writeLong"),
+        ParcelableEntry(
+            name="mStartTime", name_source="field", type="java.util.Date", parcel_method="writeLong", writes="getTime()"
+        ),
     ]
 
 
@@ -1109,7 +1112,12 @@ def test_parse_write_to_parcel_null_constant_in_later_block_sets_null_value():
     entries, unlisted = _scan_write_to_parcel(lines, {}, {})
     assert entries == [
         ParcelableEntry(
-            name="mDate", name_source="field", type="java.util.Date", parcel_method="writeLong", null_value=-1
+            name="mDate",
+            name_source="field",
+            type="java.util.Date",
+            parcel_method="writeLong",
+            writes="getTime()",
+            null_value=-1,
         ),
         _COUNT_ENTRY,
     ]
@@ -1340,4 +1348,83 @@ def test_parse_parcelable_file_names_getter_entries_after_fields(tmp_path: Path)
         ParcelableEntry(name="getAppId", name_source="method", type="int", parcel_method="writeInt"),
         ParcelableEntry(name="mListId", name_source="field", type="int", parcel_method="writeInt"),
         ParcelableEntry(name="mPosition", name_source="field", type="int", parcel_method="writeInt"),
+    ]
+
+
+def test_format_call_without_arguments():
+    assert _format_call("getTime", "", [], {}) == "getTime()"
+
+
+def test_format_call_shows_constant_arguments_by_value():
+    assert _format_call("substring", "II", ["v1", "v2"], {"v1": 0, "v2": 40}) == "substring(0, 40)"
+
+
+def test_format_call_shows_other_arguments_by_type():
+    assert _format_call("format", "Ljava/lang/String;I", ["v1", "v2"], {"v2": 3}) == "format(java.lang.String, 3)"
+
+
+def test_format_call_with_wide_argument_shows_types():
+    assert _format_call("plus", "JI", ["v1", "v2", "v3"], {"v3": 1}) == "plus(long, int)"
+
+
+def test_parse_write_to_parcel_enum_written_by_name():
+    lines = _write_to_parcel(
+        [
+            "iget-object v0, p0, Lcom/example/Foo;->type:Lcom/example/Foo$Kind;",
+            "invoke-virtual {v0}, Lcom/example/Foo$Kind;->name()Ljava/lang/String;",
+            "move-result-object v0",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}, {}) == [
+        ParcelableEntry(
+            name="type", name_source="field", type="com.example.Foo$Kind", parcel_method="writeString", writes="name()"
+        ),
+    ]
+
+
+def test_parse_write_to_parcel_call_with_constant_arguments():
+    lines = _write_to_parcel(
+        [
+            "const/16 v2, 0x28",
+            "iget-object v0, p0, Lcom/example/Foo;->mName:Ljava/lang/String;",
+            "const/4 v1, 0x0",
+            "invoke-virtual {v0, v1, v2}, Ljava/lang/String;->substring(II)Ljava/lang/String;",
+            "move-result-object v0",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}, {}) == [
+        ParcelableEntry(
+            name="mName",
+            name_source="field",
+            type="java.lang.String",
+            parcel_method="writeString",
+            writes="substring(0, 40)",
+        ),
+    ]
+
+
+def test_parse_write_to_parcel_two_chained_calls():
+    lines = _write_to_parcel(
+        [
+            "iget-object v0, p0, Lcom/example/Foo;->mOwner:Lcom/example/Owner;",
+            "invoke-virtual {v0}, Lcom/example/Owner;->getId()Ljava/lang/Integer;",
+            "move-result-object v0",
+            "invoke-virtual {v0}, Ljava/lang/Integer;->intValue()I",
+            "move-result v0",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeInt(I)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}, {}) == [
+        ParcelableEntry(
+            name="mOwner",
+            name_source="field",
+            type="com.example.Owner",
+            parcel_method="writeInt",
+            writes="getId().intValue()",
+        ),
     ]
