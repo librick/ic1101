@@ -19,6 +19,90 @@ def test_parse_write_to_parcel_field_written_directly():
     ]
 
 
+def test_parse_write_to_parcel_object_field_writes_itself():
+    lines = _write_to_parcel(
+        [
+            "const/4 v1, 0x1",
+            "const/4 v2, 0x0",
+            "iget-object v0, p0, Lcom/example/Foo;->mName:Landroid/content/ComponentName;",
+            "if-eqz v0, :cond_38",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            "iget-object v0, p0, Lcom/example/Foo;->mName:Landroid/content/ComponentName;",
+            "invoke-virtual {v0, p1, v2}, Landroid/content/ComponentName;->writeToParcel(Landroid/os/Parcel;I)V",
+            ":goto_1a",
+            "iget v0, p0, Lcom/example/Foo;->mCode:I",
+            "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeInt(I)V",
+            "return-void",
+            ":cond_38",
+            "invoke-virtual {p1, v2}, Landroid/os/Parcel;->writeInt(I)V",
+            "goto :goto_1a",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(
+            name="mName", name_source="field", type="android.content.ComponentName", parcel_method="writeToParcel"
+        ),
+        ParcelableEntry(name="mCode", name_source="field", type="int", parcel_method="writeInt"),
+    ]
+
+
+def test_parse_write_to_parcel_interface_typed_field_writes_itself():
+    lines = _write_to_parcel(
+        [
+            "iget-object v0, p0, Lcom/example/Foo;->mChild:Landroid/os/Parcelable;",
+            "invoke-interface {v0, p1, p2}, Landroid/os/Parcelable;->writeToParcel(Landroid/os/Parcel;I)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(
+            name="mChild", name_source="field", type="android.os.Parcelable", parcel_method="writeToParcel"
+        ),
+    ]
+
+
+def test_parse_write_to_parcel_getter_result_writes_itself():
+    lines = _write_to_parcel(
+        [
+            "invoke-virtual {p0}, Lcom/example/Foo;->getIdentity()Lcom/example/Identity;",
+            "move-result-object v0",
+            "invoke-virtual {v0, p1, p2}, Lcom/example/Identity;->writeToParcel(Landroid/os/Parcel;I)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(
+            name="identity", name_source="getter", type="com.example.Identity", parcel_method="writeToParcel"
+        ),
+    ]
+
+
+def test_parse_write_to_parcel_self_write_of_other_register_is_not_an_entry():
+    lines = _write_to_parcel(
+        [
+            "iget-object v0, p0, Lcom/example/Foo;->mName:Landroid/content/ComponentName;",
+            "invoke-virtual {v3, p1, p2}, Lcom/example/Other;->writeToParcel(Landroid/os/Parcel;I)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == []
+
+
+def test_parse_write_to_parcel_chained_call_keeps_field_name():
+    lines = _write_to_parcel(
+        [
+            "iget-object v0, p0, Lcom/example/Foo;->mStartTime:Ljava/util/Date;",
+            "invoke-virtual {v0}, Ljava/util/Date;->getTime()J",
+            "move-result-wide v0",
+            "invoke-virtual {p1, v0, v1}, Landroid/os/Parcel;->writeLong(J)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(name="mStartTime", name_source="field", type="java.util.Date", parcel_method="writeLong"),
+    ]
+
+
 def test_parse_write_to_parcel_boolean_copied_into_field_register():
     lines = _write_to_parcel(
         [

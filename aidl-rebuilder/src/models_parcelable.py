@@ -17,7 +17,8 @@ class ParcelableEntry:
     """Java type name (e.g. 'String', 'int', 'ArrayList<Foo>')."""
 
     parcel_method: str
-    """The Parcel.writeXxx method used to serialize this entry (e.g. 'writeString', 'writeInt')."""
+    """The Parcel.writeXxx method used to serialize this entry (e.g. 'writeString', 'writeInt'),
+    or 'writeToParcel' when the value's own writeToParcel is called with the Parcel."""
 
 
 @dataclass

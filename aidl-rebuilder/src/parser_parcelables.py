@@ -20,6 +20,8 @@ from parser_smali import (
     match_const,
     match_iget,
     match_implements,
+    match_invoke_interface,
+    match_invoke_virtual,
     match_move_result,
     parse_class_directive,
     parse_field_generic_types,
@@ -174,6 +176,12 @@ def _parse_write_to_parcel(
         # p1.writeInt(v1)
         invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V
 
+    5. object that serializes itself (the Parcel is passed to the field):
+        # v0 = this.mName
+        iget-object v0, p0, Lcom/example/MyClass;->mName:Landroid/content/ComponentName;
+        # v0.writeToParcel(p1, v2)
+        invoke-virtual {v0, p1, v2}, Landroid/content/ComponentName;->writeToParcel(Landroid/os/Parcel;I)V
+
     Register tracking rejects false matches from intermediate transformations
     like getDate().getTime() -> writeLong (the move-result from getTime()
     overwrites the pending register, invalidating the getter's field info)
@@ -282,6 +290,32 @@ def _parse_write_to_parcel(
                     )
                 )
 
+            pending = None
+            pending_reg = None
+            pending_is_boolean = False
+            pending_is_tested = False
+            awaiting_move_result = None
+            i += 1
+            continue
+
+        # <pending>.writeToParcel(parcel, flags) - the pending object serializes itself.
+        # Checked before chained calls, which would otherwise wait for a move-result.
+        self_write = match_invoke_virtual(stripped) or match_invoke_interface(stripped)
+        if (
+            self_write is not None
+            and self_write.method_name == "writeToParcel"
+            and self_write.arg_descriptor == "Landroid/os/Parcel;I"
+            and pending is not None
+            and self_write.registers[0] == pending_reg
+        ):
+            entries.append(
+                ParcelableEntry(
+                    name=pending[0],
+                    name_source=pending[2],
+                    type=pending[1],
+                    parcel_method="writeToParcel",
+                )
+            )
             pending = None
             pending_reg = None
             pending_is_boolean = False
