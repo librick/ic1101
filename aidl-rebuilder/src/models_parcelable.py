@@ -21,14 +21,16 @@ class ParcelableEntry:
     """A single entry in a Parcelable's writeToParcel serialization sequence."""
 
     name: str | None
-    """Name associated with this entry. May be a field name (from iget) or
-    a property name inferred from a getter (from getXxx). None for an array
-    created inside writeToParcel, which has no name of its own."""
+    """Identifier of what is written, exactly as it appears in the class: a
+    field name, or the name of the method whose result is written. None for an
+    array created inside writeToParcel, which has no name of its own."""
 
     name_source: str
-    """How the name was determined: 'field' (from iget, reliable) or 
-    'getter' (inferred from method name, best-guess), or 'inline_array'
-    (an array created inside writeToParcel and filled from fields)."""
+    """What kind of identifier name is: 'field' (a field of the class, read
+    directly or through a getter that only returns it), 'method' (a method of
+    the class whose result is written and that could not be tied to a field),
+    or 'inline_array' (an array created inside writeToParcel and filled from
+    fields)."""
 
     type: str
     """Java type name (e.g. 'String', 'int', 'ArrayList<Foo>')."""

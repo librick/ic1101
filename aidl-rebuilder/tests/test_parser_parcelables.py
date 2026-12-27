@@ -1,5 +1,14 @@
 from models_parcelable import ParcelableEntry, ParcelableEntryPart
-from parser_parcelables import UnlistedWrite, _parse_write_to_parcel, _scan_write_to_parcel
+from pathlib import Path
+
+from parser_parcelables import (
+    UnlistedWrite,
+    _parse_field_getters,
+    _parse_write_to_parcel,
+    _resolve_field_getters,
+    _scan_write_to_parcel,
+    parse_parcelable_file,
+)
 
 
 def _write_to_parcel(body: list[str]) -> list[str]:
@@ -14,7 +23,7 @@ def test_parse_write_to_parcel_field_written_directly():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(name="mName", name_source="field", type="java.lang.String", parcel_method="writeString"),
     ]
 
@@ -38,7 +47,7 @@ def test_parse_write_to_parcel_object_field_writes_itself():
             "goto :goto_1a",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
             name="mName",
             name_source="field",
@@ -61,7 +70,7 @@ def test_parse_write_to_parcel_interface_typed_field_writes_itself():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
             name="mChild", name_source="field", type="android.os.Parcelable", parcel_method="writeToParcel"
         ),
@@ -77,9 +86,9 @@ def test_parse_write_to_parcel_getter_result_writes_itself():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
-            name="identity", name_source="getter", type="com.example.Identity", parcel_method="writeToParcel"
+            name="getIdentity", name_source="method", type="com.example.Identity", parcel_method="writeToParcel"
         ),
     ]
 
@@ -92,7 +101,7 @@ def test_parse_write_to_parcel_self_write_of_other_register_is_not_an_entry():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == []
+    assert _parse_write_to_parcel(lines, {}, {}) == []
 
 
 def test_parse_write_to_parcel_chained_call_keeps_field_name():
@@ -105,7 +114,7 @@ def test_parse_write_to_parcel_chained_call_keeps_field_name():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(name="mStartTime", name_source="field", type="java.util.Date", parcel_method="writeLong"),
     ]
 
@@ -126,7 +135,7 @@ def test_parse_write_to_parcel_boolean_copied_into_field_register():
             "goto :goto_c",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(name="mFirst", name_source="field", type="boolean", parcel_method="writeInt"),
     ]
 
@@ -154,7 +163,7 @@ def test_parse_write_to_parcel_boolean_written_from_constant_register():
             "goto :goto_13",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(name="mFirst", name_source="field", type="boolean", parcel_method="writeInt"),
         ParcelableEntry(name="mSecond", name_source="field", type="boolean", parcel_method="writeInt"),
     ]
@@ -175,7 +184,7 @@ def test_parse_write_to_parcel_boolean_written_in_each_branch():
             "goto :goto_18",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(name="mFlag", name_source="field", type="boolean", parcel_method="writeInt"),
     ]
 
@@ -191,7 +200,7 @@ def test_parse_write_to_parcel_tested_boolean_skips_non_constant_write():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == []
+    assert _parse_write_to_parcel(lines, {}, {}) == []
 
 
 def test_parse_write_to_parcel_presence_flag_from_constant_register():
@@ -211,7 +220,7 @@ def test_parse_write_to_parcel_presence_flag_from_constant_register():
             "goto :goto_e",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
             name="mChild", name_source="field", type="com.example.Bar", parcel_method="writeInt", writes="presence"
         ),
@@ -236,7 +245,7 @@ def test_parse_write_to_parcel_presence_flag_from_constant_in_field_register():
             "goto :goto_13",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
             name="mName", name_source="field", type="java.lang.String", parcel_method="writeInt", writes="presence"
         ),
@@ -261,7 +270,7 @@ def test_parse_write_to_parcel_presence_flag_when_null_branch_comes_first():
             "goto :goto_b",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
             name="mChild", name_source="field", type="com.example.Bar", parcel_method="writeInt", writes="presence"
         ),
@@ -284,7 +293,7 @@ def test_parse_write_to_parcel_value_written_only_when_not_null():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         _COUNT_ENTRY,
         ParcelableEntry(
             name="mData",
@@ -315,7 +324,7 @@ def test_parse_write_to_parcel_value_written_after_branches_rejoin_is_unconditio
             "goto :goto_1a",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(name="mName", name_source="field", type="java.lang.String", parcel_method="writeString"),
     ]
 
@@ -331,7 +340,7 @@ def test_parse_write_to_parcel_null_tested_value_with_other_constant_is_not_an_e
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == []
+    assert _parse_write_to_parcel(lines, {}, {}) == []
 
 
 def test_parse_write_to_parcel_array_length_before_array():
@@ -352,7 +361,7 @@ def test_parse_write_to_parcel_array_length_before_array():
             "goto :goto_12",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
             name="mData", name_source="field", type="byte[]", parcel_method="writeInt", writes="size", null_value=-1
         ),
@@ -369,7 +378,7 @@ def test_parse_write_to_parcel_array_length_into_other_register():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
             name="mItems", name_source="field", type="com.example.Item[]", parcel_method="writeInt", writes="size"
         ),
@@ -388,7 +397,7 @@ def test_parse_write_to_parcel_guard_boolean_yields_only_guarded_field():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(name="mCount", name_source="field", type="int", parcel_method="writeInt"),
     ]
 
@@ -410,7 +419,7 @@ def test_parse_write_to_parcel_inline_boolean_array():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(name="mLayerType", name_source="field", type="int", parcel_method="writeInt"),
         ParcelableEntry(
             name=None,
@@ -437,7 +446,7 @@ def test_parse_write_to_parcel_inline_boolean_array_size_register_reused_for_arr
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
             name=None,
             name_source="inline_array",
@@ -462,7 +471,7 @@ def test_parse_write_to_parcel_inline_boolean_array_written_after_other_fields()
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(name="mTiming", name_source="field", type="int", parcel_method="writeInt"),
         ParcelableEntry(
             name=None,
@@ -482,7 +491,7 @@ def test_parse_write_to_parcel_boolean_array_field_is_a_plain_entry():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(name="mLocation", name_source="field", type="boolean[]", parcel_method="writeBooleanArray"),
     ]
 
@@ -499,7 +508,7 @@ def test_parse_write_to_parcel_inline_boolean_array_with_unfilled_index_is_not_a
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == []
+    assert _parse_write_to_parcel(lines, {}, {}) == []
 
 
 def test_parse_write_to_parcel_inline_boolean_array_with_non_field_element_is_not_an_entry():
@@ -516,7 +525,7 @@ def test_parse_write_to_parcel_inline_boolean_array_with_non_field_element_is_no
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == []
+    assert _parse_write_to_parcel(lines, {}, {}) == []
 
 
 def test_parse_write_to_parcel_inline_boolean_array_with_unknown_size_is_not_an_entry():
@@ -530,7 +539,7 @@ def test_parse_write_to_parcel_inline_boolean_array_with_unknown_size_is_not_an_
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == []
+    assert _parse_write_to_parcel(lines, {}, {}) == []
 
 
 _MAP_HEAD = [
@@ -584,7 +593,7 @@ def test_parse_write_to_parcel_map_written_entry_by_entry():
             *_MAP_TAIL,
         ]
     )
-    assert _parse_write_to_parcel(lines, _MAP_GENERICS) == [
+    assert _parse_write_to_parcel(lines, _MAP_GENERICS, {}) == [
         ParcelableEntry(
             name="mParams",
             name_source="field",
@@ -624,7 +633,7 @@ def test_parse_write_to_parcel_map_with_key_written_directly():
             *_MAP_TAIL,
         ]
     )
-    entries = _parse_write_to_parcel(lines, {})
+    entries = _parse_write_to_parcel(lines, {}, {})
     assert entries[0].writes == "size"
     assert entries[0].per_entry == [
         ParcelableEntryPart(writes="key", type="java.lang.String", parcel_method="writeString"),
@@ -635,7 +644,7 @@ def test_parse_write_to_parcel_map_with_key_written_directly():
 
 def test_parse_write_to_parcel_collection_size_without_loop():
     lines = _write_to_parcel([*_MAP_HEAD, *_MAP_TAIL])
-    assert _parse_write_to_parcel(lines, _MAP_GENERICS) == [
+    assert _parse_write_to_parcel(lines, _MAP_GENERICS, {}) == [
         ParcelableEntry(
             name="mParams", name_source="field", type=_MAP_TYPE, parcel_method="writeInt", writes="size", null_value=-1
         ),
@@ -665,7 +674,7 @@ def test_parse_write_to_parcel_map_loop_of_other_shape_has_no_per_entry():
             *_MAP_TAIL,
         ]
     )
-    assert _parse_write_to_parcel(lines, _MAP_GENERICS) == [
+    assert _parse_write_to_parcel(lines, _MAP_GENERICS, {}) == [
         ParcelableEntry(
             name="mParams", name_source="field", type=_MAP_TYPE, parcel_method="writeInt", writes="size", null_value=-1
         ),
@@ -700,7 +709,7 @@ def test_parse_write_to_parcel_field_written_in_either_branch_is_one_entry():
             "goto :goto_1d",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(name="mId", name_source="field", type="java.lang.String", parcel_method="writeString"),
         ParcelableEntry(name="mName", name_source="field", type="java.lang.String", parcel_method="writeString"),
         _COUNT_ENTRY,
@@ -723,7 +732,7 @@ def test_parse_write_to_parcel_block_after_return_with_other_entries_is_kept():
             "goto :goto_7",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
             name="mName",
             name_source="field",
@@ -751,7 +760,7 @@ def test_parse_write_to_parcel_main_path_after_return_is_kept():
             "goto :goto_8",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
             name="mData", name_source="field", type="byte[]", parcel_method="writeByteArray", written_if="not_null"
         ),
@@ -795,7 +804,7 @@ def test_parse_write_to_parcel_list_written_element_by_element():
             *_LIST_TAIL,
         ]
     )
-    assert _parse_write_to_parcel(lines, _LIST_GENERICS) == [
+    assert _parse_write_to_parcel(lines, _LIST_GENERICS, {}) == [
         ParcelableEntry(
             name="mSlot",
             name_source="field",
@@ -821,7 +830,7 @@ def test_parse_write_to_parcel_list_loop_without_reload_and_with_unboxing():
             *_LIST_TAIL,
         ]
     )
-    entries = _parse_write_to_parcel(lines, {})
+    entries = _parse_write_to_parcel(lines, {}, {})
     assert entries[0].writes == "size"
     assert entries[0].per_entry == [
         ParcelableEntryPart(writes="element", type="java.lang.Integer", parcel_method="writeInt"),
@@ -841,7 +850,7 @@ def test_parse_write_to_parcel_list_loop_reloading_another_field_has_no_per_entr
             *_LIST_TAIL,
         ]
     )
-    entries = _parse_write_to_parcel(lines, _LIST_GENERICS)
+    entries = _parse_write_to_parcel(lines, _LIST_GENERICS, {})
     assert entries[0] == ParcelableEntry(
         name="mSlot", name_source="field", type=_LIST_TYPE, parcel_method="writeInt", writes="size"
     )
@@ -887,7 +896,7 @@ def test_parse_write_to_parcel_field_written_as_java_serialized_bytes():
             *_STREAM_RESULT_WRITTEN,
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(
             name="mPlayer",
             name_source="field",
@@ -909,7 +918,7 @@ def test_parse_write_to_parcel_stream_with_two_values_is_not_an_entry():
             *_STREAM_RESULT_WRITTEN,
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == []
+    assert _parse_write_to_parcel(lines, {}, {}) == []
 
 
 def test_parse_write_to_parcel_stream_with_non_field_value_is_not_an_entry():
@@ -920,7 +929,7 @@ def test_parse_write_to_parcel_stream_with_non_field_value_is_not_an_entry():
             *_STREAM_RESULT_WRITTEN,
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == []
+    assert _parse_write_to_parcel(lines, {}, {}) == []
 
 
 def test_parse_write_to_parcel_bytes_of_unrelated_stream_are_not_an_entry():
@@ -935,7 +944,7 @@ def test_parse_write_to_parcel_bytes_of_unrelated_stream_are_not_an_entry():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == []
+    assert _parse_write_to_parcel(lines, {}, {}) == []
 
 
 def test_parse_write_to_parcel_boolean_getter_boxed_for_write_value():
@@ -952,9 +961,9 @@ def test_parse_write_to_parcel_boolean_getter_boxed_for_write_value():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
-        ParcelableEntry(name="appId", name_source="getter", type="int", parcel_method="writeInt"),
-        ParcelableEntry(name="down", name_source="getter", type="boolean", parcel_method="writeValue"),
+    assert _parse_write_to_parcel(lines, {}, {}) == [
+        ParcelableEntry(name="getAppId", name_source="method", type="int", parcel_method="writeInt"),
+        ParcelableEntry(name="isDown", name_source="method", type="boolean", parcel_method="writeValue"),
     ]
 
 
@@ -968,7 +977,7 @@ def test_parse_write_to_parcel_boxed_long_field():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
+    assert _parse_write_to_parcel(lines, {}, {}) == [
         ParcelableEntry(name="mTime", name_source="field", type="long", parcel_method="writeValue"),
     ]
 
@@ -988,8 +997,8 @@ def test_parse_write_to_parcel_boolean_getter_written_as_int():
             "goto :goto_8",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == [
-        ParcelableEntry(name="enabled", name_source="getter", type="boolean", parcel_method="writeInt"),
+    assert _parse_write_to_parcel(lines, {}, {}) == [
+        ParcelableEntry(name="isEnabled", name_source="method", type="boolean", parcel_method="writeInt"),
     ]
 
 
@@ -1005,7 +1014,7 @@ def test_parse_write_to_parcel_is_method_that_is_not_a_boolean_getter_is_ignored
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == []
+    assert _parse_write_to_parcel(lines, {}, {}) == []
 
 
 def test_parse_write_to_parcel_boxing_of_other_register_is_not_an_entry():
@@ -1018,7 +1027,7 @@ def test_parse_write_to_parcel_boxing_of_other_register_is_not_an_entry():
             "return-void",
         ]
     )
-    assert _parse_write_to_parcel(lines, {}) == []
+    assert _parse_write_to_parcel(lines, {}, {}) == []
 
 
 def test_scan_write_to_parcel_reports_constant_write():
@@ -1034,7 +1043,7 @@ def test_scan_write_to_parcel_reports_constant_write():
             "return-void",
         ]
     )
-    entries, unlisted = _scan_write_to_parcel(lines, {})
+    entries, unlisted = _scan_write_to_parcel(lines, {}, {})
     assert entries == []
     assert unlisted == [
         UnlistedWrite(line_index=4, parcel_method="writeInt", reason="constant"),
@@ -1058,7 +1067,7 @@ def test_scan_write_to_parcel_reports_alternate_branch():
             "goto :goto_7",
         ]
     )
-    entries, unlisted = _scan_write_to_parcel(lines, {})
+    entries, unlisted = _scan_write_to_parcel(lines, {}, {})
     assert [entry.name for entry in entries] == ["mName", "mCount"]
     assert unlisted == [UnlistedWrite(line_index=10, parcel_method="writeString", reason="alternate_branch")]
 
@@ -1074,7 +1083,7 @@ def test_scan_write_to_parcel_reports_unexplained_write():
             "return-void",
         ]
     )
-    entries, unlisted = _scan_write_to_parcel(lines, {})
+    entries, unlisted = _scan_write_to_parcel(lines, {}, {})
     assert entries == [_COUNT_ENTRY]
     assert unlisted == [UnlistedWrite(line_index=3, parcel_method="writeInt", reason="unexplained")]
 
@@ -1097,7 +1106,7 @@ def test_parse_write_to_parcel_null_constant_in_later_block_sets_null_value():
             "goto :goto_5b",
         ]
     )
-    entries, unlisted = _scan_write_to_parcel(lines, {})
+    entries, unlisted = _scan_write_to_parcel(lines, {}, {})
     assert entries == [
         ParcelableEntry(
             name="mDate", name_source="field", type="java.util.Date", parcel_method="writeLong", null_value=-1
@@ -1125,7 +1134,7 @@ def test_parse_write_to_parcel_null_constant_before_entry_sets_null_value():
             "goto :goto_17",
         ]
     )
-    entries, unlisted = _scan_write_to_parcel(lines, {})
+    entries, unlisted = _scan_write_to_parcel(lines, {}, {})
     assert entries == [
         ParcelableEntry(
             name="mData", name_source="field", type="byte[]", parcel_method="writeInt", writes="size", null_value=-1
@@ -1152,7 +1161,7 @@ def test_parse_write_to_parcel_presence_flag_zero_is_not_a_null_value():
             "goto :goto_13",
         ]
     )
-    entries, unlisted = _scan_write_to_parcel(lines, {})
+    entries, unlisted = _scan_write_to_parcel(lines, {}, {})
     assert [entry.null_value for entry in entries] == [None, None]
     assert unlisted == [UnlistedWrite(line_index=11, parcel_method="writeInt", reason="constant")]
 
@@ -1168,6 +1177,167 @@ def test_parse_write_to_parcel_null_constant_with_no_matching_entry_stays_consta
             "return-void",
         ]
     )
-    entries, unlisted = _scan_write_to_parcel(lines, {})
+    entries, unlisted = _scan_write_to_parcel(lines, {}, {})
     assert entries == []
     assert unlisted == [UnlistedWrite(line_index=4, parcel_method="writeInt", reason="constant")]
+
+
+_GETTER_CLASS = [
+    ".class public Lcom/example/Foo;",
+    ".super Lcom/example/Base;",
+    ".implements Landroid/os/Parcelable;",
+    ".field private mAppId:I",
+    ".field private mIsDown:Z",
+    ".field private mItems:Ljava/util/ArrayList;",
+    "    .annotation system Ldalvik/annotation/Signature;",
+    "        value = {",
+    '            "Ljava/util/ArrayList<",',
+    '            "Ljava/lang/String;",',
+    '            ">;"',
+    "        }",
+    "    .end annotation",
+    ".end field",
+    ".method public getAppId()I",
+    "    .registers 2",
+    "    .prologue",
+    "    .line 10",
+    "    iget v0, p0, Lcom/example/Foo;->mAppId:I",
+    "    return v0",
+    ".end method",
+    ".method public isDown()Z",
+    "    iget-boolean v0, p0, Lcom/example/Foo;->mIsDown:Z",
+    "    return v0",
+    ".end method",
+    ".method public getItems()Ljava/util/ArrayList;",
+    "    iget-object v0, p0, Lcom/example/Foo;->mItems:Ljava/util/ArrayList;",
+    "    return-object v0",
+    ".end method",
+    ".method public getTotal()I",
+    "    iget v0, p0, Lcom/example/Foo;->mAppId:I",
+    "    add-int/lit8 v0, v0, 0x1",
+    "    return v0",
+    ".end method",
+    ".method public static getDefault()I",
+    "    const/4 v0, 0x0",
+    "    return v0",
+    ".end method",
+    ".method public setAppId(I)V",
+    "    iput p1, p0, Lcom/example/Foo;->mAppId:I",
+    "    return-void",
+    ".end method",
+]
+
+
+def test_parse_field_getters():
+    getters, defined = _parse_field_getters(_GETTER_CLASS)
+    assert getters == {
+        "getAppId": ("mAppId", "int"),
+        "isDown": ("mIsDown", "boolean"),
+        "getItems": ("mItems", "java.util.ArrayList<java.lang.String>"),
+    }
+    assert defined == {"getAppId", "isDown", "getItems", "getTotal"}
+
+
+def test_parse_write_to_parcel_getter_returning_field_is_that_field():
+    lines = _write_to_parcel(
+        [
+            "invoke-virtual {p0}, Lcom/example/Foo;->getAppId()I",
+            "move-result v1",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            "invoke-virtual {p0}, Lcom/example/Foo;->isDown()Z",
+            "move-result v1",
+            "invoke-static {v1}, Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;",
+            "move-result-object v1",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeValue(Ljava/lang/Object;)V",
+            "invoke-virtual {p0}, Lcom/example/Foo;->getTotal()I",
+            "move-result v1",
+            "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+            "return-void",
+        ]
+    )
+    getters, _ = _parse_field_getters(_GETTER_CLASS)
+    assert _parse_write_to_parcel(lines, {}, getters) == [
+        ParcelableEntry(name="mAppId", name_source="field", type="int", parcel_method="writeInt"),
+        ParcelableEntry(name="mIsDown", name_source="field", type="boolean", parcel_method="writeValue"),
+        ParcelableEntry(name="getTotal", name_source="method", type="int", parcel_method="writeInt"),
+    ]
+
+
+def _write_class(root: Path, jvm_class_path: str, lines: list[str]) -> str:
+    path = root / (jvm_class_path + ".smali")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n")
+    return str(path)
+
+
+_BASE_CLASS = [
+    ".class public Lcom/example/Base;",
+    ".super Ljava/lang/Object;",
+    ".field private mListId:I",
+    ".field private mAppId:I",
+    ".method public getListId()I",
+    "    iget v0, p0, Lcom/example/Base;->mListId:I",
+    "    return v0",
+    ".end method",
+    ".method public getAppId()I",
+    "    iget v0, p0, Lcom/example/Base;->mAppId:I",
+    "    return v0",
+    ".end method",
+]
+
+_CHILD_CLASS = [
+    ".class public Lcom/example/Child;",
+    ".super Lcom/example/Base;",
+    ".implements Landroid/os/Parcelable;",
+    ".field private mPosition:I",
+    ".method public getPosition()I",
+    "    iget v0, p0, Lcom/example/Child;->mPosition:I",
+    "    return v0",
+    ".end method",
+    ".method public getAppId()I",
+    "    invoke-super {p0}, Lcom/example/Base;->getAppId()I",
+    "    move-result v0",
+    "    add-int/lit8 v0, v0, 0x1",
+    "    return v0",
+    ".end method",
+    ".method public writeToParcel(Landroid/os/Parcel;I)V",
+    "    invoke-virtual {p0}, Lcom/example/Child;->getAppId()I",
+    "    move-result v1",
+    "    invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+    "    invoke-virtual {p0}, Lcom/example/Child;->getListId()I",
+    "    move-result v1",
+    "    invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+    "    invoke-virtual {p0}, Lcom/example/Child;->getPosition()I",
+    "    move-result v1",
+    "    invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+    "    return-void",
+    ".end method",
+]
+
+
+def test_resolve_field_getters_includes_inherited_and_respects_overrides(tmp_path: Path):
+    _write_class(tmp_path, "com/example/Base", _BASE_CLASS)
+    child_path = _write_class(tmp_path, "com/example/Child", _CHILD_CLASS)
+    assert _resolve_field_getters(child_path, _CHILD_CLASS, "com/example/Child") == {
+        "getPosition": ("mPosition", "int"),
+        "getListId": ("mListId", "int"),
+    }
+
+
+def test_resolve_field_getters_without_superclass_file(tmp_path: Path):
+    child_path = _write_class(tmp_path, "com/example/Child", _CHILD_CLASS)
+    assert _resolve_field_getters(child_path, _CHILD_CLASS, "com/example/Child") == {
+        "getPosition": ("mPosition", "int"),
+    }
+
+
+def test_parse_parcelable_file_names_getter_entries_after_fields(tmp_path: Path):
+    _write_class(tmp_path, "com/example/Base", _BASE_CLASS)
+    child_path = _write_class(tmp_path, "com/example/Child", _CHILD_CLASS)
+    parcelable = parse_parcelable_file(child_path)
+    assert parcelable is not None
+    assert parcelable.serialization == [
+        ParcelableEntry(name="getAppId", name_source="method", type="int", parcel_method="writeInt"),
+        ParcelableEntry(name="mListId", name_source="field", type="int", parcel_method="writeInt"),
+        ParcelableEntry(name="mPosition", name_source="field", type="int", parcel_method="writeInt"),
+    ]

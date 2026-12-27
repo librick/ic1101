@@ -8,6 +8,7 @@ the writeToParcel() method body. Requires fully deodexed smali
 
 import dataclasses
 import logging
+import os
 import re
 
 from utils import read_file_lines
@@ -15,6 +16,7 @@ from models_parcelable import Parcelable, ParcelableEntry, ParcelableEntryPart
 from parser_jvm_types import PRIMITIVES, parse_jvm_type_erased, parse_jvm_type_generic
 from utils import find_line
 from parser_smali import (
+    match_method,
     SmaliConstInstruction,
     match_array_length,
     match_const,
@@ -105,6 +107,26 @@ _NEW_ARRAY_RE = re.compile(r"^new-array\s+(\w+),\s*(\w+),\s*(\S+)")
 #   (3) index register.
 # Example: `aput-boolean v2, v0, v1`
 _APUT_BOOLEAN_RE = re.compile(r"^aput-boolean\s+(\w+),\s*(\w+),\s*(\w+)")
+
+# Matches a smali super directive.
+# Captures:
+#   (1) JVM class path of the superclass.
+# Example: `.super Lcom/example/BaseData;`
+_SUPER_RE = re.compile(r"^\.super\s+L([^;]+);")
+
+# Matches a method descriptor that takes no arguments.
+# Captures:
+#   (1) method name,
+#   (2) JVM return type descriptor.
+# Example: `getAppId()I`
+_NO_ARG_DESCRIPTOR_RE = re.compile(r"^(\w+)\(\)(\S+)$")
+
+# Matches a return instruction that returns a register.
+# Captures:
+#   (1) returned register.
+# Example: `return v0`
+# Example: `return-object v0`
+_RETURN_VALUE_RE = re.compile(r"^return(?:-wide|-object)?\s+(\w+)$")
 
 # Matches a check-cast instruction.
 # Captures:
@@ -443,6 +465,86 @@ def _match_list_element_loop(
     return [ParcelableEntryPart(writes="element", type=element_type, parcel_method=element_method)], i + 1
 
 
+def _parse_field_getters(lines: list[str]) -> tuple[dict[str, tuple[str, str]], set[str]]:
+    """Find the instance methods of a class that only return one of its fields.
+
+    Such a method's whole body is a field load and a return:
+        .method public getAppId()I
+            iget v0, p0, Lcom/example/MyClass;->mAppId:I
+            return v0
+        .end method
+
+    Returns a dict mapping each such method's name to the field's name and
+    Java type, and the names of all no-argument instance methods the class
+    defines (which shadow a superclass's methods of the same name).
+    """
+    generic_types = parse_field_generic_types(lines)
+    getters: dict[str, tuple[str, str]] = {}
+    defined: set[str] = set()
+    i = 0
+    while i < len(lines):
+        method = match_method(lines[i])
+        descriptor = _NO_ARG_DESCRIPTOR_RE.match(method.descriptor) if method else None
+        if method is None or descriptor is None or "static" in method.modifiers:
+            i += 1
+            continue
+        method_name = descriptor.group(1)
+        defined.add(method_name)
+        body = []
+        i += 1
+        while i < len(lines) and lines[i].strip() != ".end method":
+            stripped = lines[i].strip()
+            if stripped and not stripped.startswith((".", ":", "#")):
+                body.append(stripped)
+            i += 1
+        if len(body) != 2:
+            continue
+        load = match_iget(body[0])
+        returned = _RETURN_VALUE_RE.match(body[1])
+        if load is None or returned is None or load.source_reg != "p0" or returned.group(1) != load.dest_reg:
+            continue
+        if load.field_name in generic_types:
+            field_type = parse_jvm_type_generic(generic_types[load.field_name])
+        else:
+            field_type = parse_jvm_type_erased(load.type_descriptor)
+        getters[method_name] = (load.field_name, field_type)
+    return getters, defined
+
+
+def _resolve_field_getters(smali_path: str, lines: list[str], jvm_class_path: str) -> dict[str, tuple[str, str]]:
+    """Find the field getters callable on a class, including inherited ones.
+
+    Superclasses are read from the same smali tree as smali_path, for as long
+    as their files are found there. A method the class defines itself takes
+    precedence over a superclass's method of the same name.
+
+    Returns a dict mapping method name to the field's name and Java type.
+    """
+    getters, defined = _parse_field_getters(lines)
+    class_suffix = jvm_class_path + ".smali"
+    if not smali_path.endswith(class_suffix):
+        return getters
+    tree_root = smali_path[: -len(class_suffix)]
+
+    visited = {jvm_class_path}
+    while True:
+        super_line = find_line(lines, _SUPER_RE)
+        super_match = _SUPER_RE.match(lines[super_line].strip()) if super_line is not None else None
+        if super_match is None or super_match.group(1) in visited:
+            return getters
+        super_class = super_match.group(1)
+        visited.add(super_class)
+        super_path = tree_root + super_class + ".smali"
+        if not os.path.isfile(super_path):
+            return getters
+        lines = read_file_lines(super_path)
+        super_getters, super_defined = _parse_field_getters(lines)
+        for method_name, field in super_getters.items():
+            if method_name not in defined:
+                getters[method_name] = field
+        defined |= super_defined
+
+
 @dataclasses.dataclass(frozen=True)
 class UnlistedWrite:
     """A Parcel write in writeToParcel that produced no entry.
@@ -466,20 +568,29 @@ class UnlistedWrite:
 def _parse_write_to_parcel(
     lines: list[str],
     generic_types: dict[str, str],
+    field_getters: dict[str, tuple[str, str]],
 ) -> list[ParcelableEntry]:
     """Parse the writeToParcel method body for serialization entries.
 
     Entries are returned in serialization order. See _scan_write_to_parcel.
     """
-    entries, _ = _scan_write_to_parcel(lines, generic_types)
+    entries, _ = _scan_write_to_parcel(lines, generic_types, field_getters)
     return entries
 
 
 def _scan_write_to_parcel(
     lines: list[str],
     generic_types: dict[str, str],
+    field_getters: dict[str, tuple[str, str]],
 ) -> tuple[list[ParcelableEntry], list[UnlistedWrite]]:
     """Parse the writeToParcel method body for serialization entries.
+
+    Args:
+        generic_types: Field name to generic JVM type, from parse_field_generic_types.
+        field_getters: Method name to the name and Java type of the field that
+            method returns, from _resolve_field_getters. A getter found here is
+            reported as that field; any other getter is reported under its own
+            method name with name_source 'method'.
 
     Returns the entries, and every Parcel write that produced no entry.
 
@@ -767,15 +878,17 @@ def _scan_write_to_parcel(
         # Parse getter-based (only on this/p0)
         getter = _match_getter(stripped)
         if getter and getter.register == "p0":
-            # Strip prefix and lowercase first letter to recover property name
-            name = getter.method_name.removeprefix("is" if getter.method_name.startswith("is") else "get")
-            name = name[0].lower() + name[1:]
-            resolved_type = parse_jvm_type_erased(getter.return_type)
+            # A getter that only returns a field is that field. Any other getter
+            # is reported under its own name.
             # At this point, the next line we want looks like:
             # - `move-result v0` or
             # - `move-result-object v1`
             # where the destination register can be anything (v0, v1, etc.)
-            awaiting_move_result = (name, resolved_type, "getter")
+            returned_field = field_getters.get(getter.method_name)
+            if returned_field is not None:
+                awaiting_move_result = (returned_field[0], returned_field[1], "field")
+            else:
+                awaiting_move_result = (getter.method_name, parse_jvm_type_erased(getter.return_type), "method")
             size_receiver = None
             pending_writes = None
             awaiting_writes = None
@@ -1090,8 +1203,8 @@ def _scan_write_to_parcel(
                 pending = awaiting_move_result
                 pending_reg = move.dest_reg
                 pending_writes = awaiting_writes
-                # A boolean returned by a getter is converted to 0/1 like a boolean field.
-                pending_is_boolean = pending[2] == "getter" and pending[1] == "boolean"
+                # A boolean returned by a call is converted to 0/1 like a boolean field.
+                pending_is_boolean = pending[1] == "boolean"
                 awaiting_move_result = None
                 awaiting_writes = None
             elif pending_reg is not None and move.dest_reg == pending_reg:
@@ -1160,7 +1273,8 @@ def parse_parcelable_file(smali_path: str) -> Parcelable | None:
         return None
 
     generic_types = parse_field_generic_types(lines)
-    entries = _parse_write_to_parcel(lines, generic_types)
+    field_getters = _resolve_field_getters(smali_path, lines, class_directive.jvm_class_path)
+    entries = _parse_write_to_parcel(lines, generic_types, field_getters)
 
     return Parcelable(
         class_name=class_directive.class_name,
