@@ -10,6 +10,7 @@ dependencies = [
 line-length = 120
 
 [tool.pytest.ini_options]
+pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "-v --strict-markers"
 
