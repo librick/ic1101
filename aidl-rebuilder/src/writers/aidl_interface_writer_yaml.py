@@ -46,7 +46,6 @@ class AidlInterfaceWriterYaml(AidlInterfaceWriter):
 
         return {
             "descriptor": iface.descriptor,
-            "is_callback": iface.is_callback,
             "stub": path_relative_to_root(iface.stub, smali_dirs),
             "proxy": path_relative_to_root(iface.proxy, smali_dirs),
             "constants": [

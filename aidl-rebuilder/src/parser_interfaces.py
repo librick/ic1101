@@ -486,7 +486,6 @@ def parse_interfaces(
                 interface_name=meta.interface_name,
                 package=meta.package,
                 descriptor=descriptor,
-                is_callback=False,
                 stub=stub_path,
                 proxy=proxy_path,
                 methods=methods,

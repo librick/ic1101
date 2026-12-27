@@ -13,7 +13,6 @@ def test_write_interface():
         interface_name="IFoo",
         package="com.example",
         descriptor="com.example.IFoo",
-        is_callback=False,
         stub="/smali/root/com/example/IFoo$Stub.smali",
         proxy="/smali/root/com/example/IFoo$Stub$Proxy.smali",
         methods=[
@@ -32,7 +31,6 @@ def test_write_interface():
     assert yaml.safe_load(stream.getvalue()) == {
         "com.example.IFoo": {
             "descriptor": "com.example.IFoo",
-            "is_callback": False,
             "stub": "./root/com/example/IFoo$Stub.smali",
             "proxy": "./root/com/example/IFoo$Stub$Proxy.smali",
             "constants": [],
@@ -53,7 +51,6 @@ def test_write_interface_keeps_descriptor_that_differs_from_the_class_name():
         interface_name="IFoo",
         package="com.example",
         descriptor="com.other.IRenamed",
-        is_callback=False,
         stub="/smali/root/com/example/IFoo$Stub.smali",
         proxy="/smali/root/com/example/IFoo$Stub$Proxy.smali",
     )
@@ -67,7 +64,6 @@ def _interface(methods: list[Method]) -> Interface:
         interface_name="IFoo",
         package="com.example",
         descriptor="com.example.IFoo",
-        is_callback=False,
         stub="/smali/root/com/example/IFoo$Stub.smali",
         proxy="/smali/root/com/example/IFoo$Stub$Proxy.smali",
         methods=methods,
