@@ -101,6 +101,21 @@ _APUT_BOOLEAN_RE = re.compile(r"^aput-boolean\s+(\w+),\s*(\w+),\s*(\w+)")
 # Example: `check-cast v2, Ljava/lang/Integer;`
 _CHECK_CAST_RE = re.compile(r"^check-cast\s+(\w+),\s*(\S+)")
 
+# Matches an if-ge instruction.
+# Captures:
+#   (1) first register,
+#   (2) second register.
+# Example: `if-ge v0, v1, :cond_1f`
+_IF_GE_RE = re.compile(r"^if-ge\s+(\w+),\s*(\w+),")
+
+# Matches an add-int/lit8 instruction.
+# Captures:
+#   (1) destination register,
+#   (2) source register,
+#   (3) literal.
+# Example: `add-int/lit8 v0, v0, 0x1`
+_ADD_INT_LIT8_RE = re.compile(r"^add-int/lit8\s+(\w+),\s*(\w+),\s*(\S+)")
+
 # Java names of the primitive types, which can never be null.
 _PRIMITIVE_TYPES = frozenset(PRIMITIVES.values())
 
@@ -322,6 +337,87 @@ def _match_map_entry_loop(lines: list[str], start: int, map_reg: str) -> tuple[l
     return parts, i + 1
 
 
+def _match_list_element_loop(
+    lines: list[str],
+    start: int,
+    list_reg: str,
+    count_reg: str,
+    field_name: str | None,
+) -> tuple[list[ParcelableEntryPart], int] | None:
+    """Match a counted loop that writes every element of a list.
+
+    list_reg holds the list and count_reg its size. The list may be loaded
+    again from the field named field_name inside the loop. The loop must have
+    exactly this shape, starting at start:
+        const/4 v0, 0x0
+        :goto_f
+        if-ge v0, v1, :cond_1f
+        iget-object v2, p0, Lcom/example/MyClass;->mSlot:Ljava/util/ArrayList;
+        invoke-virtual {v2, v0}, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;
+        move-result-object v2
+        check-cast v2, Ljava/util/Map;
+        <write of the element, see _match_element_write>
+        add-int/lit8 v0, v0, 0x1
+        goto :goto_f
+
+    Returns the element part and the index after the loop, or None if any
+    step differs.
+    """
+    i = _next_instruction(lines, start)
+    if i is None:
+        return None
+    counter = match_const(lines[i])
+    if counter is None or counter.variant is not None or counter.value != "0x0":
+        return None
+    counter_reg = counter.dest_reg
+
+    i = _next_instruction(lines, i + 1)
+    if i is None:
+        return None
+    exit_test = _IF_GE_RE.match(lines[i].strip())
+    if exit_test is None or exit_test.groups() != (counter_reg, count_reg):
+        return None
+
+    i = _next_instruction(lines, i + 1)
+    if i is None:
+        return None
+    reload = match_iget(lines[i])
+    if reload is not None:
+        if reload.source_reg != "p0" or reload.field_name != field_name:
+            return None
+        list_reg = reload.dest_reg
+        i = _next_instruction(lines, i + 1)
+        if i is None:
+            return None
+
+    get = match_invoke_virtual(lines[i]) or match_invoke_interface(lines[i])
+    if get is None or get.method_name != "get" or get.arg_descriptor != "I" or get.registers != [list_reg, counter_reg]:
+        return None
+    i = _next_instruction(lines, i + 1)
+    if i is None:
+        return None
+    element = match_move_result(lines[i])
+    if element is None:
+        return None
+    element_type, after_cast = _match_cast_type(lines, i + 1, element.dest_reg)
+    element_write = _match_element_write(lines, after_cast, element.dest_reg)
+    if element_write is None:
+        return None
+    element_method, after_write = element_write
+
+    i = _next_instruction(lines, after_write)
+    if i is None:
+        return None
+    increment = _ADD_INT_LIT8_RE.match(lines[i].strip())
+    if increment is None or increment.groups() != (counter_reg, counter_reg, "0x1"):
+        return None
+    i = _next_instruction(lines, i + 1)
+    if i is None or not lines[i].strip().startswith("goto"):
+        return None
+
+    return [ParcelableEntryPart(writes="element", type=element_type, parcel_method=element_method)], i + 1
+
+
 def _parse_write_to_parcel(
     lines: list[str],
     generic_types: dict[str, str],
@@ -385,8 +481,9 @@ def _parse_write_to_parcel(
         # p1.writeBooleanArray(v0)
         invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeBooleanArray([Z)V
 
-    7. collection size, optionally followed by a loop over a map's entries
-       (one entry with `writes: size`, and the loop's writes in `per_entry`):
+    7. collection size, optionally followed by a loop over a map's entries or
+       a list's elements (one entry with `writes: size`, and the loop's writes
+       in `per_entry`; see _match_map_entry_loop and _match_list_element_loop):
         # v3 = this.mParams
         iget-object v3, p0, Lcom/example/MyClass;->mParams:Ljava/util/HashMap;
         # p1.writeInt(v3.size())
@@ -648,6 +745,8 @@ def _parse_write_to_parcel(
                 elif size_receiver is not None and is_pending_value:
                     entry.writes = "size"
                     loop = _match_map_entry_loop(lines, i + 1, size_receiver)
+                    if loop is None and data_reg is not None:
+                        loop = _match_list_element_loop(lines, i + 1, size_receiver, data_reg, pending[0])
                     if loop is not None:
                         entry.per_entry, after_loop = loop
                         # Resume at the line after the loop; the += 1 below is undone here.

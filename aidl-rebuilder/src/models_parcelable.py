@@ -6,7 +6,8 @@ class ParcelableEntryPart:
     """One Parcel write made for every element of a collection."""
 
     writes: str
-    """Which part of the element is written: 'key' or 'value'."""
+    """Which part of the element is written: 'key' or 'value' of a map entry,
+    or 'element' for a list element written whole."""
 
     type: str
     """Java type name of that part (e.g. 'java.lang.Integer')."""

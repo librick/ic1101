@@ -705,3 +705,92 @@ def test_parse_write_to_parcel_main_path_after_return_is_kept():
     assert _parse_write_to_parcel(lines, {}) == [
         ParcelableEntry(name="mData", name_source="field", type="byte[]", parcel_method="writeByteArray"),
     ]
+
+
+_LIST_HEAD = [
+    "iget-object v2, p0, Lcom/example/Foo;->mSlot:Ljava/util/ArrayList;",
+    "invoke-virtual {v2}, Ljava/util/ArrayList;->size()I",
+    "move-result v1",
+    '.local v1, "num":I',
+    "invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V",
+    "const/4 v0, 0x0",
+    '.local v0, "i":I',
+    ":goto_f",
+    "if-ge v0, v1, :cond_1f",
+]
+
+_LIST_TAIL = [
+    "add-int/lit8 v0, v0, 0x1",
+    "goto :goto_f",
+    ":cond_1f",
+    "iget v0, p0, Lcom/example/Foo;->mCount:I",
+    "invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeInt(I)V",
+    "return-void",
+]
+
+_LIST_GENERICS = {"mSlot": "Ljava/util/ArrayList<Ljava/util/HashMap<Ljava/lang/String;Ljava/lang/String;>;>;"}
+_LIST_TYPE = "java.util.ArrayList<java.util.HashMap<java.lang.String, java.lang.String>>"
+
+
+def test_parse_write_to_parcel_list_written_element_by_element():
+    lines = _write_to_parcel(
+        [
+            *_LIST_HEAD,
+            "iget-object v2, p0, Lcom/example/Foo;->mSlot:Ljava/util/ArrayList;",
+            "invoke-virtual {v2, v0}, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;",
+            "move-result-object v2",
+            "check-cast v2, Ljava/util/Map;",
+            "invoke-virtual {p1, v2}, Landroid/os/Parcel;->writeMap(Ljava/util/Map;)V",
+            *_LIST_TAIL,
+        ]
+    )
+    assert _parse_write_to_parcel(lines, _LIST_GENERICS) == [
+        ParcelableEntry(
+            name="mSlot",
+            name_source="field",
+            type=_LIST_TYPE,
+            parcel_method="writeInt",
+            writes="size",
+            per_entry=[ParcelableEntryPart(writes="element", type="java.util.Map", parcel_method="writeMap")],
+        ),
+        _COUNT_ENTRY,
+    ]
+
+
+def test_parse_write_to_parcel_list_loop_without_reload_and_with_unboxing():
+    lines = _write_to_parcel(
+        [
+            *_LIST_HEAD,
+            "invoke-interface {v2, v0}, Ljava/util/List;->get(I)Ljava/lang/Object;",
+            "move-result-object v3",
+            "check-cast v3, Ljava/lang/Integer;",
+            "invoke-virtual {v3}, Ljava/lang/Integer;->intValue()I",
+            "move-result v4",
+            "invoke-virtual {p1, v4}, Landroid/os/Parcel;->writeInt(I)V",
+            *_LIST_TAIL,
+        ]
+    )
+    entries = _parse_write_to_parcel(lines, {})
+    assert entries[0].writes == "size"
+    assert entries[0].per_entry == [
+        ParcelableEntryPart(writes="element", type="java.lang.Integer", parcel_method="writeInt"),
+    ]
+    assert entries[1:] == [_COUNT_ENTRY]
+
+
+def test_parse_write_to_parcel_list_loop_reloading_another_field_has_no_per_entry():
+    lines = _write_to_parcel(
+        [
+            *_LIST_HEAD,
+            "iget-object v2, p0, Lcom/example/Foo;->mOther:Ljava/util/ArrayList;",
+            "invoke-virtual {v2, v0}, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;",
+            "move-result-object v2",
+            "check-cast v2, Ljava/util/Map;",
+            "invoke-virtual {p1, v2}, Landroid/os/Parcel;->writeMap(Ljava/util/Map;)V",
+            *_LIST_TAIL,
+        ]
+    )
+    entries = _parse_write_to_parcel(lines, _LIST_GENERICS)
+    assert entries[0] == ParcelableEntry(
+        name="mSlot", name_source="field", type=_LIST_TYPE, parcel_method="writeInt", writes="size"
+    )
