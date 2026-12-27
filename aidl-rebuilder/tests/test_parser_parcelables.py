@@ -794,3 +794,94 @@ def test_parse_write_to_parcel_list_loop_reloading_another_field_has_no_per_entr
     assert entries[0] == ParcelableEntry(
         name="mSlot", name_source="field", type=_LIST_TYPE, parcel_method="writeInt", writes="size"
     )
+
+
+_STREAMS = [
+    "new-instance v0, Ljava/io/ByteArrayOutputStream;",
+    "invoke-direct {v0}, Ljava/io/ByteArrayOutputStream;-><init>()V",
+    "const/4 v1, 0x0",
+    "const/4 v3, 0x0",
+    ":try_start_7",
+    "new-instance v2, Ljava/io/ObjectOutputStream;",
+    "invoke-direct {v2, v0}, Ljava/io/ObjectOutputStream;-><init>(Ljava/io/OutputStream;)V",
+]
+
+_STREAM_RESULT_WRITTEN = [
+    "invoke-virtual {v0}, Ljava/io/ByteArrayOutputStream;->toByteArray()[B",
+    ":try_end_14",
+    ".catch Ljava/io/IOException; {:try_start_7 .. :try_end_14} :catch_30",
+    "move-result-object v3",
+    "if-eqz v2, :cond_1a",
+    "invoke-virtual {v2}, Ljava/io/ObjectOutputStream;->close()V",
+    ":cond_1a",
+    "if-eqz v0, :cond_1f",
+    "invoke-virtual {v0}, Ljava/io/ByteArrayOutputStream;->close()V",
+    ":cond_1f",
+    "move-object v1, v2",
+    ":goto_20",
+    "invoke-virtual {p1, v3}, Landroid/os/Parcel;->writeByteArray([B)V",
+    "return-void",
+    ":catch_30",
+    "move-exception v4",
+    "goto :goto_20",
+]
+
+
+def test_parse_write_to_parcel_field_written_as_java_serialized_bytes():
+    lines = _write_to_parcel(
+        [
+            *_STREAMS,
+            "iget-object v4, p0, Lcom/example/Foo;->mPlayer:Ljava/lang/Object;",
+            "invoke-virtual {v2, v4}, Ljava/io/ObjectOutputStream;->writeObject(Ljava/lang/Object;)V",
+            *_STREAM_RESULT_WRITTEN,
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == [
+        ParcelableEntry(
+            name="mPlayer",
+            name_source="field",
+            type="java.lang.Object",
+            parcel_method="writeByteArray",
+            writes="java_serialized",
+        ),
+    ]
+
+
+def test_parse_write_to_parcel_stream_with_two_values_is_not_an_entry():
+    lines = _write_to_parcel(
+        [
+            *_STREAMS,
+            "iget-object v4, p0, Lcom/example/Foo;->mPlayer:Ljava/lang/Object;",
+            "invoke-virtual {v2, v4}, Ljava/io/ObjectOutputStream;->writeObject(Ljava/lang/Object;)V",
+            "iget-object v4, p0, Lcom/example/Foo;->mOther:Ljava/lang/Object;",
+            "invoke-virtual {v2, v4}, Ljava/io/ObjectOutputStream;->writeObject(Ljava/lang/Object;)V",
+            *_STREAM_RESULT_WRITTEN,
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == []
+
+
+def test_parse_write_to_parcel_stream_with_non_field_value_is_not_an_entry():
+    lines = _write_to_parcel(
+        [
+            *_STREAMS,
+            "invoke-virtual {v2, v5}, Ljava/io/ObjectOutputStream;->writeObject(Ljava/lang/Object;)V",
+            *_STREAM_RESULT_WRITTEN,
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == []
+
+
+def test_parse_write_to_parcel_bytes_of_unrelated_stream_are_not_an_entry():
+    lines = _write_to_parcel(
+        [
+            *_STREAMS,
+            "iget-object v4, p0, Lcom/example/Foo;->mPlayer:Ljava/lang/Object;",
+            "invoke-virtual {v2, v4}, Ljava/io/ObjectOutputStream;->writeObject(Ljava/lang/Object;)V",
+            "invoke-virtual {v6}, Ljava/io/ByteArrayOutputStream;->toByteArray()[B",
+            "move-result-object v3",
+            "invoke-virtual {p1, v3}, Landroid/os/Parcel;->writeByteArray([B)V",
+            "return-void",
+        ]
+    )
+    assert _parse_write_to_parcel(lines, {}) == []

@@ -101,6 +101,15 @@ _APUT_BOOLEAN_RE = re.compile(r"^aput-boolean\s+(\w+),\s*(\w+),\s*(\w+)")
 # Example: `check-cast v2, Ljava/lang/Integer;`
 _CHECK_CAST_RE = re.compile(r"^check-cast\s+(\w+),\s*(\S+)")
 
+# Matches the construction of an ObjectOutputStream around another stream.
+# Captures:
+#   (1) register of the ObjectOutputStream,
+#   (2) register of the stream it writes to.
+# Example: `invoke-direct {v2, v0}, Ljava/io/ObjectOutputStream;-><init>(Ljava/io/OutputStream;)V`
+_OBJECT_STREAM_INIT_RE = re.compile(
+    r"^invoke-direct\s+\{(\w+),\s*(\w+)\},\s*Ljava/io/ObjectOutputStream;-><init>\(Ljava/io/OutputStream;\)V"
+)
+
 # Matches an if-ge instruction.
 # Captures:
 #   (1) first register,
@@ -511,6 +520,19 @@ def _parse_write_to_parcel(
         array-length v1, v1
         invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V
 
+    10. value serialized with Java serialization and written as bytes (one
+        entry with `writes: java_serialized`):
+        # v2 = new ObjectOutputStream(v0)
+        invoke-direct {v2, v0}, Ljava/io/ObjectOutputStream;-><init>(Ljava/io/OutputStream;)V
+        # v2.writeObject(this.mPlayer)
+        iget-object v4, p0, Lcom/example/MyClass;->mPlayer:Ljava/lang/Object;
+        invoke-virtual {v2, v4}, Ljava/io/ObjectOutputStream;->writeObject(Ljava/lang/Object;)V
+        # v3 = v0.toByteArray()
+        invoke-virtual {v0}, Ljava/io/ByteArrayOutputStream;->toByteArray()[B
+        move-result-object v3
+        # p1.writeByteArray(v3)
+        invoke-virtual {p1, v3}, Landroid/os/Parcel;->writeByteArray([B)V
+
     A branch the compiler placed after the method's return and that jumps back
     into the method is the alternative to the code just before the label it
     jumps to. When both write the same entries, the value is written once, so
@@ -555,6 +577,15 @@ def _parse_write_to_parcel(
     is_after_return = False
     # Number of entries emitted before the current straight-line block began.
     block_start = 0
+    # What the pending or awaited value is, when it is derived from the field
+    # by something other than a chained call (e.g. "java_serialized").
+    pending_writes: str | None = None
+    awaiting_writes: str | None = None
+    # ObjectOutputStream registers, mapped to the register of the stream each writes to.
+    object_streams: dict[str, str] = {}
+    # Byte stream registers, mapped to the one value serialized into each so far.
+    # None once a stream has received more than one value.
+    serialized_streams: dict[str, tuple[str, str, str] | None] = {}
     # Register of the collection whose size() result is pending or awaited.
     size_receiver: str | None = None
     # Registers currently holding a known int constant, and its value.
@@ -611,6 +642,8 @@ def _parse_write_to_parcel(
             pending_is_boolean = iget.variant == "boolean"
             pending_is_tested = False
             size_receiver = None
+            pending_writes = None
+            awaiting_writes = None
             awaiting_move_result = None
             const_ints.pop(iget.dest_reg, None)
             inline_arrays.pop(iget.dest_reg, None)
@@ -630,6 +663,8 @@ def _parse_write_to_parcel(
             # where the destination register can be anything (v0, v1, etc.)
             awaiting_move_result = (name, resolved_type, "getter")
             size_receiver = None
+            pending_writes = None
+            awaiting_writes = None
             pending = None
             pending_reg = None
             pending_is_boolean = False
@@ -742,6 +777,8 @@ def _parse_write_to_parcel(
                 entries.append(entry)
                 if is_pending_as_constant and not pending_is_boolean:
                     entry.writes = "presence"
+                elif pending_writes is not None and is_pending_value:
+                    entry.writes = pending_writes
                 elif size_receiver is not None and is_pending_value:
                     entry.writes = "size"
                     loop = _match_map_entry_loop(lines, i + 1, size_receiver)
@@ -757,7 +794,59 @@ def _parse_write_to_parcel(
             pending_is_boolean = False
             pending_is_tested = False
             size_receiver = None
+            pending_writes = None
+            awaiting_writes = None
             awaiting_move_result = None
+            i += 1
+            continue
+
+        # new ObjectOutputStream(stream): remember which stream it writes to.
+        stream_init = _OBJECT_STREAM_INIT_RE.match(stripped)
+        if stream_init:
+            object_streams[stream_init.group(1)] = stream_init.group(2)
+            i += 1
+            continue
+
+        stream_call = match_invoke_virtual(stripped)
+
+        # <ObjectOutputStream>.writeObject(<pending>): the pending value is
+        # serialized into the underlying stream.
+        if (
+            stream_call is not None
+            and stream_call.owner_class == "java/io/ObjectOutputStream"
+            and stream_call.method_name == "writeObject"
+            and len(stream_call.registers) == 2
+            and stream_call.registers[0] in object_streams
+        ):
+            byte_stream = object_streams[stream_call.registers[0]]
+            is_first_value = byte_stream not in serialized_streams
+            if is_first_value and pending is not None and stream_call.registers[1] == pending_reg:
+                serialized_streams[byte_stream] = (pending[0], pending[1], pending[2])
+            else:
+                serialized_streams[byte_stream] = None
+            pending = None
+            pending_reg = None
+            pending_is_boolean = False
+            pending_is_tested = False
+            i += 1
+            continue
+
+        # <ByteArrayOutputStream>.toByteArray(): the result is the one value
+        # serialized into that stream.
+        if (
+            stream_call is not None
+            and stream_call.owner_class == "java/io/ByteArrayOutputStream"
+            and stream_call.method_name == "toByteArray"
+            and len(stream_call.registers) == 1
+            and serialized_streams.get(stream_call.registers[0]) is not None
+        ):
+            awaiting_move_result = serialized_streams[stream_call.registers[0]]
+            awaiting_writes = "java_serialized"
+            size_receiver = None
+            pending = None
+            pending_reg = None
+            pending_is_boolean = False
+            pending_is_tested = False
             i += 1
             continue
 
@@ -794,6 +883,8 @@ def _parse_write_to_parcel(
             reg_match = re.search(r"\{(\w+)", stripped)
             if reg_match and reg_match.group(1) == pending_reg:
                 awaiting_move_result = (pending[0], pending[1], pending[2])
+                pending_writes = None
+                awaiting_writes = None
                 chained = match_invoke_virtual(stripped)
                 is_size_call = (
                     chained is not None
@@ -818,7 +909,9 @@ def _parse_write_to_parcel(
             if awaiting_move_result is not None:
                 pending = awaiting_move_result
                 pending_reg = move.dest_reg
+                pending_writes = awaiting_writes
                 awaiting_move_result = None
+                awaiting_writes = None
             elif pending_reg is not None and move.dest_reg == pending_reg:
                 # Something else wrote to our pending register, invalidate
                 pending = None
