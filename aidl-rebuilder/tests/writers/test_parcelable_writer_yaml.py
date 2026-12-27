@@ -113,3 +113,22 @@ def test_write_entry_with_written_if():
             "written_if": "not_null",
         },
     ]
+
+
+def test_write_parcelable_is_identified_by_its_fully_qualified_name():
+    parcelable = Parcelable(
+        class_name="Outer$Inner",
+        package="com.example",
+        full_jvm_class="com/example/Outer$Inner",
+        serialization=[],
+        source_file="/smali/root/com/example/Outer$Inner.smali",
+    )
+    stream = io.StringIO()
+    ParcelableWriterYaml(stream).write([parcelable], ["/smali/root"])
+    assert yaml.safe_load(stream.getvalue()) == [
+        {
+            "name": "com.example.Outer$Inner",
+            "source_file": "root/com/example/Outer$Inner.smali",
+            "serialization": [],
+        }
+    ]

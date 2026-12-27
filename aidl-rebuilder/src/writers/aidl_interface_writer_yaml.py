@@ -27,8 +27,7 @@ class AidlInterfaceWriterYaml(AidlInterfaceWriter):
             return "./" + path_relative_to_root(path, smali_dirs)
 
         return {
-            "interface": iface.interface_name,
-            "package": iface.package,
+            "name": f"{iface.package}.{iface.interface_name}" if iface.package else iface.interface_name,
             "descriptor": iface.descriptor,
             "is_callback": iface.is_callback,
             "stub": rel(iface.stub),

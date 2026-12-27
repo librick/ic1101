@@ -19,9 +19,7 @@ class ParcelableWriterYaml(ParcelableWriter):
             rel_path = path_relative_to_root(p.source_file, smali_dirs) if p.source_file else None
             output.append(
                 {
-                    "class_name": p.class_name,
-                    "package": p.package,
-                    "full_jvm_class": p.full_jvm_class,
+                    "name": f"{p.package}.{p.class_name}" if p.package else p.class_name,
                     "source_file": rel_path,
                     "serialization": [self._entry_to_dict(e) for e in p.serialization],
                 }
