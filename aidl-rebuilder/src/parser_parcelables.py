@@ -414,6 +414,19 @@ def _parse_write_to_parcel(
         array-length v1, v1
         invoke-virtual {p1, v1}, Landroid/os/Parcel;->writeInt(I)V
 
+    A branch the compiler placed after the method's return and that jumps back
+    into the method is the alternative to the code just before the label it
+    jumps to. When both write the same entries, the value is written once, so
+    the entries from the later block are dropped:
+        invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V
+        :goto_1d
+        ...
+        return-void
+        :cond_41
+        iget-object v0, p0, Lcom/example/MyClass;->mName:Ljava/lang/String;
+        invoke-virtual {p1, v0}, Landroid/os/Parcel;->writeString(Ljava/lang/String;)V
+        goto :goto_1d
+
     Register tracking rejects false matches from intermediate transformations
     like getDate().getTime() -> writeLong (the move-result from getTime()
     overwrites the pending register, invalidating the getter's field info).
@@ -439,6 +452,12 @@ def _parse_write_to_parcel(
     # True once a conditional branch has tested the pending boolean's register.
     pending_is_tested: bool = False
     awaiting_move_result: tuple[str, str, str] | None = None  # from getter or chained call
+    # Number of entries emitted before each label seen so far.
+    entries_at_label: dict[str, int] = {}
+    # True once the method's first return or throw has been passed.
+    is_after_return = False
+    # Number of entries emitted before the current straight-line block began.
+    block_start = 0
     # Register of the collection whose size() result is pending or awaited.
     size_receiver: str | None = None
     # Registers currently holding a known int constant, and its value.
@@ -453,6 +472,29 @@ def _parse_write_to_parcel(
         # We've reached the end of the method, bail
         if stripped == ".end method":
             break
+
+        if stripped.startswith(":"):
+            entries_at_label[stripped] = len(entries)
+            i += 1
+            continue
+
+        if stripped.startswith(("return", "throw")):
+            is_after_return = True
+            block_start = len(entries)
+            i += 1
+            continue
+
+        # goto ends a block. A block after the return that repeats the entries
+        # emitted just before its target label is the other branch of the same writes.
+        if stripped.startswith("goto"):
+            block = entries[block_start:]
+            rejoin = entries_at_label.get(stripped.split()[-1])
+            if is_after_return and block and rejoin is not None and len(block) <= rejoin <= block_start:
+                if entries[rejoin - len(block) : rejoin] == block:
+                    del entries[block_start:]
+            block_start = len(entries)
+            i += 1
+            continue
 
         # Parse iget-based (direct field access)
         iget = match_iget(stripped)
