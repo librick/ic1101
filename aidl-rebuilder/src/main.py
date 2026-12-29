@@ -6,7 +6,6 @@ import sys
 from file_finder import (
     file_finder_parcelables,
     file_finder_proxies,
-    file_finder_stubs,
 )
 from pipeline_interfaces import run_pipeline_interfaces
 from pipeline_parcelables import run_pipeline_parcelables
@@ -72,19 +71,8 @@ def main():
 
     logger.info("searching for proxy files")
     proxy_paths = file_finder_proxies(**smali_dirs).find()
-    logger.info("searching for stub files")
-    stub_paths = file_finder_stubs(**smali_dirs).find()
-
     logger.info("found %d proxy files", len(proxy_paths))
-    logger.info("found %d stub files", len(stub_paths))
-
-    if len(proxy_paths) != len(stub_paths):
-        logger.error(
-            "found %d proxy files but %d stub files; counts must match",
-            len(proxy_paths),
-            len(stub_paths),
-        )
-        sys.exit(1)
+    stub_paths = [p.removesuffix("$Proxy.smali") + ".smali" for p in proxy_paths]
 
     interfaces = run_pipeline_interfaces(proxy_paths, stub_paths)
     logger.info("writing %d interfaces to %s", len(interfaces), output_path_interfaces)

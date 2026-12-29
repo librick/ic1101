@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 import logging
 import re
-import os
 
 from utils import read_file_lines
 from models_aidl import (
@@ -23,13 +22,16 @@ from parser_smali import (
     match_local,
     match_method,
     match_param,
+    parse_class_directive,
     parse_signature_annotation,
 )
 from parser_jvm_types import (
     parse_jvm_type_erased,
+    parse_jvm_type_generic,
     parse_jvm_type_list_erased,
     parse_jvm_type_list_generic,
     parse_signature_arg_str,
+    parse_signature_return_str,
 )
 
 logger = logging.getLogger(__name__)
@@ -112,11 +114,11 @@ def _extract_transact_info(lines: list[str], start: int, end: int) -> _TransactI
         if len(inv.registers) < 2:
             continue
         code_reg = inv.registers[1]
-        transaction_code = _find_const_for_register(lines, i, code_reg)
+        transaction_code = _find_const_for_register(lines, start, i, code_reg)
         flags_value = None
         if len(inv.registers) >= 5:
             flags_reg = inv.registers[4]
-            flags_value = _find_const_for_register(lines, i, flags_reg)
+            flags_value = _find_const_for_register(lines, start, i, flags_reg)
         return _TransactInfo(
             is_oneway=flags_value == 1,
             transaction_code=transaction_code,
@@ -125,9 +127,11 @@ def _extract_transact_info(lines: list[str], start: int, end: int) -> _TransactI
     return None
 
 
-def _find_const_for_register(lines: list[str], search_from: int, register: str) -> int | None:
+def _find_const_for_register(lines: list[str], method_start: int, search_from: int, register: str) -> int | None:
     """Scan backwards from search_from for the most recent const* assignment to
     the given register. Returns the integer value, or None if not found.
+    The scan stops at method_start, the first line of the method's body:
+    registers are local to a method, so an earlier method's constants are unrelated.
     Skips const-wide since transaction codes and flags are always 32-bit.
 
     Handles all Dalvik const opcodes:
@@ -136,7 +140,7 @@ def _find_const_for_register(lines: list[str], search_from: int, register: str) 
     const      vX, #
     const/high16 vX, #   (value is shifted; we return the raw literal)
     """
-    for i in range(search_from - 1, -1, -1):
+    for i in range(search_from - 1, method_start - 1, -1):
         const = match_const(lines[i])
         if const and const.variant != "wide" and const.dest_reg == register:
             try:
@@ -153,18 +157,27 @@ def _find_out_arg_indices(
     method_end: int,
     reg_to_arg: dict[int, int],
 ) -> set[int]:
-    """Scan after transact() for readFromParcel calls on p-registers."""
+    """Scan after transact() for p-registers that are filled from the reply.
+
+    Parcelable arguments are filled by calling readFromParcel on them:
+        invoke-virtual {p1, v1}, Lcom/example/Foo;->readFromParcel(Landroid/os/Parcel;)V
+    Arrays and collections are filled by passing them to a Parcel read method:
+        invoke-virtual {v1, p1}, Landroid/os/Parcel;->readLongArray([J)V
+    """
     out_indices = set()
     for i in range(transact_line + 1, method_end):
         inv = match_invoke_virtual(lines[i])
         if inv is None:
             continue
-        if inv.method_name != "readFromParcel":
+        if inv.method_name == "readFromParcel":
+            filled_reg = inv.registers[0]
+        elif inv.owner_class == "android/os/Parcel" and inv.method_name.startswith("read") and len(inv.registers) >= 2:
+            filled_reg = inv.registers[1]
+        else:
             continue
-        first_reg = inv.registers[0]
-        if not first_reg.startswith("p"):
+        if not filled_reg.startswith("p"):
             continue
-        p_num = int(first_reg[1:])
+        p_num = int(filled_reg[1:])
         arg_idx = reg_to_arg.get(p_num)
         if arg_idx is not None:
             out_indices.add(arg_idx)
@@ -261,9 +274,27 @@ def _parse_descriptor_from_stub_file(stub_path: str) -> str:
     raise ValueError(f"could not extract descriptor from stub file: {stub_path} (no const-string found in <init>()V)")
 
 
-def _parse_constants_from_stub_file(stub_path: str) -> list[Constant]:
-    """Extract AIDL constants from a $Stub.smali file, excluding Binder internals."""
-    lines = read_file_lines(stub_path)
+# Suffix of the file name of the stub that the AIDL compiler nests in an interface.
+_STUB_FILE_SUFFIX = "$Stub.smali"
+
+
+class StubPathError(Exception):
+    pass
+
+
+def _parse_constants_from_interface_file(stub_path: str) -> list[Constant]:
+    """Extract the AIDL constants of the interface whose stub is at stub_path.
+
+    Constants are static final fields of the interface class itself, in the file
+    beside the stub: IFoo.smali for IFoo$Stub.smali. The stub holds only
+    DESCRIPTOR and the TRANSACTION_ codes.
+
+    Raises OSError if the interface file cannot be read.
+    """
+    if not stub_path.endswith(_STUB_FILE_SUFFIX):
+        raise StubPathError(f"stub file name does not end in {_STUB_FILE_SUFFIX}: {stub_path}")
+    interface_path = stub_path.removesuffix(_STUB_FILE_SUFFIX) + ".smali"
+    lines = read_file_lines(interface_path)
     return [
         Constant(
             name=f.field_name,
@@ -271,12 +302,7 @@ def _parse_constants_from_stub_file(stub_path: str) -> list[Constant]:
             value=f.value,
         )
         for f in (match_field(line) for line in lines)
-        if f is not None
-        and "static" in f.modifiers
-        and "final" in f.modifiers
-        and f.value is not None
-        and not f.field_name.startswith("TRANSACTION_")
-        and f.field_name != "DESCRIPTOR"
+        if f is not None and "static" in f.modifiers and "final" in f.modifiers and f.value is not None
     ]
 
 
@@ -288,6 +314,7 @@ def _parse_proxy_file(proxy_path: str) -> list[Method]:
       - If a Ldalvik/annotation/Signature annotation is present in the method
         body, its fragments are concatenated and parsed with the generic type
         parser, and the result overrides the erased types positionally.
+        The annotation's return type overrides the erased return type.
       - Parameter names are collected from .param directives.
       - Directional tags (in/out/inout) are inferred from whether parameters
         are written before transact and/or read back after transact.
@@ -375,6 +402,11 @@ def _parse_proxy_file(proxy_path: str) -> list[Method]:
                             len(types),
                             len(parsed),
                         )
+                return_str = parse_signature_return_str(sig_ann.generic_signature)
+                if return_str is not None:
+                    generic_return_type = parse_jvm_type_generic(return_str)
+                    if generic_return_type:
+                        return_type = generic_return_type
                 continue
 
             i += 1
@@ -408,23 +440,35 @@ def _parse_proxy_and_stub_file(proxy_path: str, stub_path: str) -> tuple[str, li
 
 
 @dataclass
-class ProxyPathMetadata:
+class ProxyClassMetadata:
     interface_name: str
     package: str
 
 
-def _extract_proxy_path_metadata(proxy_path: str) -> ProxyPathMetadata:
-    """Extracts the interface name and package from a $Stub$Proxy.smali file path."""
-    basename = os.path.basename(proxy_path)
-    interface_name = basename.replace("$Stub$Proxy.smali", "")
-    parts = os.path.dirname(proxy_path).split(os.sep)
-    pkg_start = next(
-        (i for i, p in enumerate(parts) if p in ("com", "org", "net", "jp", "android")),
-        None,
-    )
-    package = ".".join(parts[pkg_start:]) if pkg_start is not None else ""
+class ProxyClassError(Exception):
+    pass
 
-    return ProxyPathMetadata(interface_name=interface_name, package=package)
+
+# Suffix of the class name of the proxy that the AIDL compiler nests in an interface's stub.
+_PROXY_CLASS_SUFFIX = "$Stub$Proxy"
+
+
+def _parse_proxy_class_metadata(proxy_path: str) -> ProxyClassMetadata:
+    """Reads the interface name and package from a $Stub$Proxy.smali file's .class directive.
+
+    For `.class Lcom/example/IFoo$Stub$Proxy;` the interface is IFoo in com.example.
+    """
+    class_directive = parse_class_directive(read_file_lines(proxy_path))
+    if class_directive is None:
+        raise ProxyClassError(f"no .class directive in proxy file: {proxy_path}")
+    if not class_directive.class_name.endswith(_PROXY_CLASS_SUFFIX):
+        raise ProxyClassError(
+            f"class {class_directive.jvm_class_path} is not a {_PROXY_CLASS_SUFFIX} class in proxy file: {proxy_path}"
+        )
+    return ProxyClassMetadata(
+        interface_name=class_directive.class_name.removesuffix(_PROXY_CLASS_SUFFIX),
+        package=class_directive.package,
+    )
 
 
 def parse_interfaces(
@@ -434,15 +478,14 @@ def parse_interfaces(
     """Parses a list of proxy and stub file paths into a list of AIDL interfaces."""
     interfaces = []
     for proxy_path, stub_path in zip(proxy_paths, stub_paths):
-        meta = _extract_proxy_path_metadata(proxy_path)
+        meta = _parse_proxy_class_metadata(proxy_path)
         descriptor, methods = _parse_proxy_and_stub_file(proxy_path, stub_path)
-        constants = _parse_constants_from_stub_file(stub_path)
+        constants = _parse_constants_from_interface_file(stub_path)
         interfaces.append(
             Interface(
                 interface_name=meta.interface_name,
                 package=meta.package,
                 descriptor=descriptor,
-                is_callback=False,
                 stub=stub_path,
                 proxy=proxy_path,
                 methods=methods,

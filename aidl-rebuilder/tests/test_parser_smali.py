@@ -1,5 +1,6 @@
 from parser_smali import (
     SmaliArrayLengthInstruction,
+    SmaliClassDirective,
     SmaliConstInstruction,
     SmaliConstStringInstruction,
     SmaliFieldDirective,
@@ -23,6 +24,7 @@ from parser_smali import (
     match_method,
     match_move_result,
     match_param,
+    parse_class_directive,
 )
 
 
@@ -416,3 +418,38 @@ def test_match_invoke_interface_rejects_invoke_virtual():
         match_invoke_interface("    invoke-virtual {p1, v1}, Lcom/example/Foo;->readFromParcel(Landroid/os/Parcel;)V")
         is None
     )
+
+
+def test_parse_class_directive_with_one_modifier():
+    assert parse_class_directive([".class public Lcom/example/MyClass;"]) == SmaliClassDirective(
+        jvm_class_path="com/example/MyClass", package="com.example", class_name="MyClass"
+    )
+
+
+def test_parse_class_directive_with_several_modifiers():
+    assert parse_class_directive([".class public final Lcom/example/MyClass;"]) == SmaliClassDirective(
+        jvm_class_path="com/example/MyClass", package="com.example", class_name="MyClass"
+    )
+
+
+def test_parse_class_directive_without_modifiers():
+    assert parse_class_directive([".class Lcom/example/IFoo$Stub$Proxy;"]) == SmaliClassDirective(
+        jvm_class_path="com/example/IFoo$Stub$Proxy", package="com.example", class_name="IFoo$Stub$Proxy"
+    )
+
+
+def test_parse_class_directive_without_package():
+    assert parse_class_directive([".class public LMyClass;"]) == SmaliClassDirective(
+        jvm_class_path="MyClass", package="", class_name="MyClass"
+    )
+
+
+def test_parse_class_directive_skips_other_lines():
+    lines = ["", "# comment", ".class Lcom/example/MyClass;", ".super Ljava/lang/Object;"]
+    assert parse_class_directive(lines) == SmaliClassDirective(
+        jvm_class_path="com/example/MyClass", package="com.example", class_name="MyClass"
+    )
+
+
+def test_parse_class_directive_absent():
+    assert parse_class_directive([".super Ljava/lang/Object;"]) is None

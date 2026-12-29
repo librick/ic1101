@@ -99,21 +99,6 @@ def file_finder_proxies(
     )
 
 
-def file_finder_stubs(
-    vendor_app_smali_dir: str,
-    vendor_framework_smali_dir: str,
-    system_framework_smali_dir: str,
-) -> FileFinder:
-    """Builds a finder for $Stub.smali files in Honda or Mitsubishi Electric packages."""
-    return FileFinder(
-        vendor_app_smali_dir,
-        vendor_framework_smali_dir,
-        system_framework_smali_dir,
-        match_filename=lambda name: name.endswith("$Stub.smali"),
-        extract_descriptor=_extract_vendor_class_descriptor,
-    )
-
-
 def file_finder_parcelables(
     vendor_app_smali_dir: str,
     vendor_framework_smali_dir: str,
@@ -121,12 +106,14 @@ def file_finder_parcelables(
 ) -> FileFinder:
     """Builds a finder for Parcelable .smali files in Honda or Mitsubishi Electric packages.
 
-    Skips inner classes ($) since Parcelable definitions are always top-level classes.
+    Nested classes are included. A class is selected by its own
+    `.implements Landroid/os/Parcelable;` directive, which the creator classes
+    beside a Parcelable (Foo$1.smali) do not have.
     """
     return FileFinder(
         vendor_app_smali_dir,
         vendor_framework_smali_dir,
         system_framework_smali_dir,
-        match_filename=lambda name: name.endswith(".smali") and "$" not in name,
+        match_filename=lambda name: name.endswith(".smali"),
         extract_descriptor=_extract_vendor_parcelable_descriptor,
     )

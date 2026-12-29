@@ -187,10 +187,8 @@ def parse_jvm_type_list_generic(s: str) -> list[str]:
     return types
 
 
-def parse_signature_arg_str(sig_str: str) -> str | None:
-    """Given a concatenated Signature annotation value like
-    '(Ljava/util/List<Lcom/foo/Bar;>;I)Z', extract and return the argument
-    portion between '(' and ')'.
+def _find_signature_args_end(sig_str: str) -> int | None:
+    """Return the index of the ')' that closes a method signature's argument list.
 
     Tracks '<>' depth so that a ')' inside a type argument is not mistaken
     for the closing paren of the argument list.
@@ -208,7 +206,33 @@ def parse_signature_arg_str(sig_str: str) -> str | None:
         elif c == ">":
             depth -= 1
         elif c == ")" and depth == 0:
-            return sig_str[1:i]
+            return i
         i += 1
 
     return None  # no closing ')' found
+
+
+def parse_signature_arg_str(sig_str: str) -> str | None:
+    """Given a concatenated Signature annotation value like
+    '(Ljava/util/List<Lcom/foo/Bar;>;I)Z', extract and return the argument
+    portion between '(' and ')'.
+
+    Returns None if the string is not a well-formed method signature.
+    """
+    end = _find_signature_args_end(sig_str)
+    if end is None:
+        return None
+    return sig_str[1:end]
+
+
+def parse_signature_return_str(sig_str: str) -> str | None:
+    """Given a concatenated Signature annotation value like
+    '(I)Ljava/util/List<Lcom/foo/Bar;>;', extract and return the return type
+    portion after the ')' that closes the argument list.
+
+    Returns None if the string is not a well-formed method signature.
+    """
+    end = _find_signature_args_end(sig_str)
+    if end is None:
+        return None
+    return sig_str[end + 1 :]

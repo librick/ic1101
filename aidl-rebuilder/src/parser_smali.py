@@ -6,9 +6,11 @@ import re
 # Captures:
 #     (1) JVM class path between `L` and `;`.
 # Directives follow the format `.class <access-modifiers> Lcom/some/class/package`.
+# The access modifiers are absent for a package-private class.
 # Example: `.class public abstract Landroid/os/Bundle;`
 # Example: `.class public final Lcom/example/MyClass;`
-_SMALI_CLASS_RE = re.compile(r"^\.class\s+.*\s+L([^;]+);")
+# Example: `.class Lcom/example/IFoo$Stub$Proxy;`
+_SMALI_CLASS_RE = re.compile(r"^\.class\s+(?:.*\s+)?L([^;]+);")
 
 
 # Matches a smali implements directive.

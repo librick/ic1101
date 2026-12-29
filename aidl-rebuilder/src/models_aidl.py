@@ -29,7 +29,6 @@ class Interface:
     interface_name: str
     package: str
     descriptor: str
-    is_callback: bool
     stub: str
     proxy: str
     methods: list[Method] = field(default_factory=list)

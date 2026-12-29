@@ -7,14 +7,17 @@ class PathNotUnderAnyRootError(Exception):
 
 
 def path_relative_to_root(path: str, roots: list[str]) -> str:
-    """Return path as <basename(root)>/<relpath> for the first root it lives under.
+    """Return path as ./<basename(root)>/<relpath> for the first root it lives under.
+
+    The leading ./ marks the result as relative, so that it cannot be taken
+    for an absolute path.
 
     Raises PathNotUnderAnyRootError if path is not under any of the roots.
     """
     for root in roots:
         rel = os.path.relpath(path, root)
         if not rel.startswith(".."):
-            return os.path.join(os.path.basename(root), rel)
+            return os.path.join(".", os.path.basename(root), rel)
     raise PathNotUnderAnyRootError(f"path not under any root: {path}; roots: {roots}")
 
 
@@ -36,3 +39,14 @@ def find_line(lines: list[str], pattern: re.Pattern) -> int | None:
         if pattern.match(line.strip()):
             return i
     return None
+
+
+class DuplicateKeyError(Exception):
+    pass
+
+
+def add_unique[K, V](mapping: dict[K, V], key: K, value: V) -> None:
+    """Add key to mapping, raising DuplicateKeyError if it is already there."""
+    if key in mapping:
+        raise DuplicateKeyError(f"duplicate key: {key}")
+    mapping[key] = value
